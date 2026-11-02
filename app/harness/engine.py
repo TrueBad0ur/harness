@@ -7,17 +7,21 @@ import urllib.error
 import urllib.request
 
 from .agent import CATALOG, SYSTEM, Tools, complete, default_tools
+from .modules import build_modules, default_module_config, validate_module_config
 
 
 def default_config():
     return dict(name='File assistant', system=SYSTEM, max_steps=10, max_tokens=768,
-                context_tokens=8192, temperature=1.0, writable=True, tools=default_tools())
+                context_tokens=8192, temperature=1.0, writable=True, tools=default_tools(),
+                modules=default_module_config())
 
 
 def validate_config(config, workspace):
     if not isinstance(config, dict):
         raise ValueError('Configuration must be a JSON object')
     config = json.loads(json.dumps(config))
+    config.setdefault('modules', default_module_config())
+    config['modules'] = validate_module_config(config['modules'])
     for key, low, high in [('max_steps', 1, 20), ('max_tokens', 128, 2048),
                            ('context_tokens', 1024, 8192)]:
         if type(config.get(key)) is not int or not low <= config[key] <= high:
@@ -111,8 +115,11 @@ class Worker:
     def process(self, job):
         store, jid = self.store, job['id']
         config = job['config']
-        messages = self.store.session(job['session_id'])['messages'] + [
-            {'role': 'user', 'content': job['prompt']}]
+        resume = job.get('runtime')
+        messages = (resume['messages'] if resume else
+                    self.store.session(job['session_id'])['messages'] + [
+                        {'role': 'user', 'content': job['prompt']}])
+        previous_seconds = resume.get('seconds', 0) if resume else 0
         started = time.monotonic()
 
         def check_cancel():
@@ -121,60 +128,113 @@ class Worker:
 
         try:
             tools = Tools(self.workspace, config['tools'], config['writable'])
+            modules = build_modules(store, job)
             schemas = tools.schemas if job['mode'] == 'agent' else []
-            store.event(jid, 'start', dict(mode=job['mode'], config=config))
-            for step in range(1, (config['max_steps'] if schemas else 1) + 1):
+            if not resume:
+                store.event(jid, 'start', dict(mode=job['mode'], config=config))
+            step = resume['step'] if resume else 1
+            limit = config['max_steps'] if schemas else 1
+            while step <= limit:
                 check_cancel()
-                request, count, dropped = fit_context(
-                    [{'role': 'system', 'content': config['system']}, *messages],
-                    config['context_tokens'], config['max_tokens'],
-                    lambda m: token_count(self.endpoint, m, schemas))
-                store.event(jid, 'context', dict(step=step, tokens=count,
-                                               limit=config['context_tokens'], dropped=dropped))
-                pending_delta = ''
-                last_update = 0
+                if resume:
+                    response = resume['response']
+                    results = resume['results']
+                    call_start = resume['call_index']
+                    resume = None
+                else:
+                    request, count, dropped = fit_context(
+                        [{'role': 'system', 'content': config['system']}, *messages],
+                        config['context_tokens'], config['max_tokens'],
+                        lambda m: token_count(self.endpoint, m, schemas))
+                    store.event(jid, 'context', dict(step=step, tokens=count,
+                                                   limit=config['context_tokens'], dropped=dropped))
+                    pending_delta = ''
+                    last_update = 0
 
-                def delta(text):
-                    nonlocal pending_delta, last_update
-                    pending_delta += text
-                    now = time.monotonic()
-                    if now - last_update > 0.12:
-                        check_cancel()
-                        if pending_delta:
-                            store.event(jid, 'delta', dict(step=step, content=pending_delta))
-                            pending_delta = ''
-                        last_update = now
+                    def delta(text):
+                        nonlocal pending_delta, last_update
+                        pending_delta += text
+                        now = time.monotonic()
+                        if now - last_update > 0.12:
+                            check_cancel()
+                            if pending_delta:
+                                store.event(jid, 'delta', dict(step=step, content=pending_delta))
+                                pending_delta = ''
+                            last_update = now
 
-                response = complete(self.endpoint, request, schemas, config, delta)
-                if pending_delta:
-                    store.event(jid, 'delta', dict(step=step, content=pending_delta))
-                check_cancel()
-                store.event(jid, 'assistant', dict(step=step, message=response))
+                    def model_metrics(metrics):
+                        modules.notify('model_metrics', dict(step=step, **metrics))
+
+                    response = complete(self.endpoint, request, schemas, config, delta, model_metrics)
+                    if pending_delta:
+                        store.event(jid, 'delta', dict(step=step, content=pending_delta))
+                    check_cancel()
+                    store.event(jid, 'assistant', dict(step=step, message=response))
+                    results, call_start = [], 0
                 calls = response.get('tool_calls') or []
                 if not calls:
                     if not (response.get('content') or '').strip():
                         raise RuntimeError('The model returned an empty response')
                     messages.append(response)
-                    store.finish(jid, 'complete', messages, seconds=round(time.monotonic() - started, 3), steps=step)
+                    seconds = previous_seconds + time.monotonic() - started
+                    store.finish(jid, 'complete', messages, seconds=round(seconds, 3), steps=step)
                     return
-                results = []
-                for call in calls:
+                for index in range(call_start, len(calls)):
+                    call = calls[index]
                     fn = call['function']
-                    store.event(jid, 'tool_start', dict(step=step, id=call['id'], **fn))
+                    definition = tools.definitions.get(fn['name'])
+                    handler = definition['handler'] if definition else fn['name']
+                    writes = bool(CATALOG.get(handler, {}).get('writes'))
+                    try:
+                        arguments = json.loads(fn['arguments'])
+                    except (TypeError, json.JSONDecodeError) as exc:
+                        result = f'ERROR: Invalid tool arguments: {exc}'
+                        store.event(jid, 'tool_start', dict(step=step, id=call['id'], **fn, handler=handler))
+                        store.event(jid, 'tool_result', dict(step=step, id=call['id'], name=fn['name'], result=result))
+                        modules.notify('tool_finished', dict(
+                            step=step, call_id=call['id'], name=fn['name'], handler=handler,
+                            seconds=0, result_bytes=len(result.encode('utf-8')), status='error'))
+                        results.append({'role': 'tool', 'tool_call_id': call['id'], 'content': result})
+                        continue
+                    context = dict(job=job, step=step, call=call, name=fn['name'], handler=handler,
+                                   arguments=arguments, writes=writes)
+                    decision = modules.before_tool(context)
+                    if decision['action'] == 'pause':
+                        seconds = previous_seconds + time.monotonic() - started
+                        runtime = dict(messages=messages, step=step, response=response,
+                                       call_index=index, results=results, seconds=seconds)
+                        store.pause_for_approval(jid, runtime, dict(
+                            call_id=call['id'], step=step, name=fn['name'], handler=handler,
+                            arguments=context['arguments'], reason=decision['reason']))
+                        return
+                    store.event(jid, 'tool_start', dict(step=step, id=call['id'], **fn,
+                                                       handler=handler, approval_id=decision.get('approval_id')))
+                    tool_started = time.monotonic()
                     try:
                         check_cancel()
-                        result = tools.execute(fn['name'], json.loads(fn['arguments']))
+                        if decision['action'] == 'deny':
+                            result = f'ERROR: {decision["reason"]}'
+                        else:
+                            result = tools.execute(fn['name'], context['arguments'])
                     except (ValueError, KeyError, TypeError, OSError, Cancelled) as exc:
                         result = f'ERROR: {exc}'
+                    result = modules.after_tool(context, result)
                     store.event(jid, 'tool_result', dict(step=step, id=call['id'], name=fn['name'], result=result))
+                    modules.notify('tool_finished', dict(
+                        step=step, call_id=call['id'], name=fn['name'], handler=handler,
+                        seconds=round(time.monotonic() - tool_started, 3),
+                        result_bytes=len(str(result).encode('utf-8')),
+                        status='error' if str(result).startswith('ERROR:') else 'ok'))
                     results.append({'role': 'tool', 'tool_call_id': call['id'], 'content': result})
                 messages.extend([response, *results])
                 check_cancel()
+                step += 1
             raise RuntimeError(f'Model call limit reached: {config["max_steps"]}')
         except Exception as exc:
             error = str(exc)
             if isinstance(exc, urllib.error.HTTPError):
                 error += ': ' + exc.read(2000).decode(errors='replace')
             store.event(jid, 'error', dict(message=error))
+            seconds = previous_seconds + time.monotonic() - started
             store.finish(jid, 'cancelled' if isinstance(exc, Cancelled) else 'error', messages,
-                         seconds=round(time.monotonic() - started, 3))
+                         seconds=round(seconds, 3))

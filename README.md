@@ -2,6 +2,15 @@
 
 [Русская версия](README.ru.md)
 
+## TODO
+
+- Isolated disposable runner for scripts and other side effects.
+- Model router for choosing models by task, cost and latency.
+- Secret broker that gives tools short-lived credentials without exposing them to the model.
+- Long-term memory and retrieval-augmented generation (RAG).
+- Structured-output schema validation and repair.
+- MCP-compatible external tool registry.
+
 A self-hosted agent interface for running local Qwen3.5 GGUF models through llama.cpp. It adds persistent chats, configurable profiles, tool calls, workspace restrictions and a web UI.
 
 The model handles one generation at a time. Profiles, chats and settings are shared by all visitors; authentication is intentionally not included.
@@ -84,6 +93,10 @@ Only one generation runs at a time. Additional requests enter a durable queue. C
 
 English is the default language. The top-right controls switch between English and Russian and between light and dark themes. Both choices are stored in browser `localStorage`.
 
+The **Internals** tab is an interactive, slowed-down walkthrough of one tool-call loop. Click the highlighted stage to pass its example object to the next stage and inspect the corresponding code. The **Logs** tab shows per-chat queue timing, model token usage and latency, tool duration/result size, approvals, policy decisions, errors and raw event JSON.
+
+Views have stable URLs: `/chat/<chat-id>`, `/workshop/<profile-id>`, `/logs/<chat-id>` and `/internals`. They can be bookmarked, reloaded and navigated with the browser Back/Forward buttons. Opening `/` restores the last available chat.
+
 ## Agent profiles
 
 A profile controls:
@@ -98,6 +111,16 @@ A profile controls:
 Disabling **Allow actions** hides tools that write files, delete or move paths, make HTTP requests, change permissions or run scripts.
 
 Profiles and chats can be deleted in the UI. A profile cannot be deleted while chats reference it, and the final remaining profile cannot be deleted.
+
+## Safety modules
+
+Workshop configures independent runtime modules around every tool call:
+
+- **Approvals** pauses every mutating or external action. The pending call and continuation are stored in SQLite and survive a web-container restart. HTTP requests can be approved once or permanently for that exact domain in the current profile; permanent approval never bypasses the firewall allowlist or its other policies. The Workshop list can revoke permanent domain approval.
+- **Firewall** enforces per-job tool/HTTP/script limits, an exact or `*.example.com` HTTP allowlist, optional private/special-use network blocking, secret blocking/redaction and prompt-injection warnings for file/search results. HTTP hostnames are resolved through DNS-over-HTTPS using `1.1.1.1`, with `8.8.8.8` as fallback, so intercepted host DNS is not trusted. An empty HTTP allowlist denies all HTTP calls.
+- **Analytics** records queue delay, model tokens/latency/finish reason, tool duration/result size, approvals, policy events, errors and completion time for the Logs view.
+
+Each module is a separate file under `app/harness/modules/` and is registered in `modules/__init__.py`. Removing it from the registry and default configuration removes it from validation and the runtime pipeline. These web-runtime modules do not wrap the minimal CLI mode.
 
 ## Workspace and scopes
 

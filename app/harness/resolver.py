@@ -1,0 +1,40 @@
+"""DNS-over-HTTPS resolver that bypasses intercepted host DNS."""
+import ipaddress
+import json
+import urllib.parse
+import urllib.request
+
+
+PROVIDERS = (
+    'https://1.1.1.1/dns-query',
+    'https://8.8.8.8/resolve',
+)
+
+
+def public_addresses(host):
+    try:
+        return [str(ipaddress.ip_address(host.split('%')[0]))]
+    except ValueError:
+        pass
+    query = urllib.parse.urlencode({'name': host, 'type': 'A'})
+    errors = []
+    for provider in PROVIDERS:
+        request = urllib.request.Request(
+            provider + '?' + query, headers={'Accept': 'application/dns-json'})
+        try:
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            with opener.open(request, timeout=10) as response:
+                raw = response.read(65537)
+            if len(raw) > 65536:
+                raise ValueError('DNS response exceeds 64 KiB')
+            data = json.loads(raw)
+            if data.get('Status') != 0:
+                raise ValueError(f'DNS status {data.get("Status")}')
+            addresses = [str(ipaddress.ip_address(answer['data']))
+                         for answer in data.get('Answer', []) if answer.get('type') == 1]
+            if addresses:
+                return list(dict.fromkeys(addresses))
+            raise ValueError('DNS response contains no IPv4 address')
+        except (OSError, ValueError, KeyError, json.JSONDecodeError) as exc:
+            errors.append(str(exc))
+    raise ValueError('Public DNS resolution failed: ' + '; '.join(errors))

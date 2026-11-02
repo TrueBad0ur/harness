@@ -6,14 +6,15 @@ import time
 import uuid
 
 from .engine import default_config
+from .modules.approvals import http_domain
 
 
 def unpack(row):
     if row is None:
         raise KeyError('Record not found')
     result = dict(row)
-    for key in ['config', 'messages', 'data']:
-        if key in result:
+    for key in ['config', 'messages', 'data', 'runtime', 'arguments']:
+        if key in result and result[key] is not None:
             result[key] = json.loads(result[key])
     return result
 
@@ -38,23 +39,57 @@ class Store:
             CREATE TABLE IF NOT EXISTS jobs(
                 id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL REFERENCES sessions(id),
                 prompt TEXT NOT NULL, mode TEXT NOT NULL, config TEXT NOT NULL,
-                status TEXT NOT NULL DEFAULT 'queued', cancel_requested INTEGER NOT NULL DEFAULT 0);
+                status TEXT NOT NULL DEFAULT 'queued', cancel_requested INTEGER NOT NULL DEFAULT 0,
+                runtime TEXT, created REAL, started REAL);
             CREATE TABLE IF NOT EXISTS events(
                 id INTEGER PRIMARY KEY AUTOINCREMENT, job_id INTEGER NOT NULL REFERENCES jobs(id),
-                kind TEXT NOT NULL, data TEXT NOT NULL);
+                kind TEXT NOT NULL, data TEXT NOT NULL, created REAL);
             CREATE INDEX IF NOT EXISTS events_job ON events(job_id, id);
+            CREATE TABLE IF NOT EXISTS approvals(
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                job_id INTEGER NOT NULL REFERENCES jobs(id), call_id TEXT NOT NULL,
+                step INTEGER NOT NULL, name TEXT NOT NULL, handler TEXT NOT NULL,
+                arguments TEXT NOT NULL, reason TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending',
+                created REAL NOT NULL, resolved REAL, UNIQUE(job_id, call_id));
+            CREATE INDEX IF NOT EXISTS approvals_job ON approvals(job_id, id);
         ''')
         with self.lock, self.db:
+            columns = {row['name'] for row in self.db.execute('PRAGMA table_info(jobs)')}
+            if 'runtime' not in columns:
+                self.db.execute('ALTER TABLE jobs ADD COLUMN runtime TEXT')
+            if 'created' not in columns:
+                self.db.execute('ALTER TABLE jobs ADD COLUMN created REAL')
+            if 'started' not in columns:
+                self.db.execute('ALTER TABLE jobs ADD COLUMN started REAL')
+            event_columns = {row['name'] for row in self.db.execute('PRAGMA table_info(events)')}
+            if 'created' not in event_columns:
+                self.db.execute('ALTER TABLE events ADD COLUMN created REAL')
             if not self.db.execute('SELECT 1 FROM profiles').fetchone():
                 self.db.execute('INSERT INTO profiles VALUES (?,?)', ('default', json.dumps(default_config())))
             else:
-                default = self.db.execute('SELECT config FROM profiles WHERE id=?', ('default',)).fetchone()
-                if default:
-                    config = json.loads(default['config'])
+                defaults = default_config()
+                for profile in self.db.execute('SELECT id,config FROM profiles').fetchall():
+                    config = json.loads(profile['config'])
+                    changed = False
                     if config.get('name') == 'Файловый помощник':
                         config['name'] = 'File assistant'
+                        changed = True
+                    if 'modules' not in config:
+                        config['modules'] = defaults['modules']
+                        changed = True
+                    else:
+                        for name, module_config in defaults['modules'].items():
+                            if name not in config['modules']:
+                                config['modules'][name] = module_config
+                                changed = True
+                            else:
+                                for key, default_value in module_config.items():
+                                    if key not in config['modules'][name]:
+                                        config['modules'][name][key] = default_value
+                                        changed = True
+                    if changed:
                         self.db.execute('UPDATE profiles SET config=? WHERE id=?',
-                                        (json.dumps(config, ensure_ascii=False), 'default'))
+                                        (json.dumps(config, ensure_ascii=False), profile['id']))
             interrupted = self.db.execute("SELECT id FROM jobs WHERE status='running'").fetchall()
             for row in interrupted:
                 self.db.execute("UPDATE jobs SET status='error' WHERE id=?", (row['id'],))
@@ -66,8 +101,8 @@ class Store:
         payload = json.dumps(data, ensure_ascii=False)
         if len(payload.encode('utf-8')) > 65536:
             raise ValueError('Event exceeds the 64 KiB storage limit')
-        self.db.execute('INSERT INTO events(job_id,kind,data) VALUES (?,?,?)',
-                        (job_id, kind, payload))
+        self.db.execute('INSERT INTO events(job_id,kind,data,created) VALUES (?,?,?,?)',
+                        (job_id, kind, payload, time.time()))
 
     def event(self, job_id, kind, data):
         with self.lock, self.db:
@@ -125,6 +160,7 @@ class Store:
             if any(job['session_id'] == sid for job in self.queue()):
                 raise ValueError('Stop the active request and wait for it to finish first.')
             self.db.execute('DELETE FROM events WHERE job_id IN (SELECT id FROM jobs WHERE session_id=?)', (sid,))
+            self.db.execute('DELETE FROM approvals WHERE job_id IN (SELECT id FROM jobs WHERE session_id=?)', (sid,))
             self.db.execute('DELETE FROM jobs WHERE session_id=?', (sid,))
             self.db.execute('DELETE FROM sessions WHERE id=?', (sid,))
 
@@ -137,6 +173,7 @@ class Store:
             jobs = [unpack(r) for r in self.db.execute('SELECT * FROM jobs WHERE session_id=? ORDER BY id', (sid,))]
             for job in jobs:
                 job['events'] = self.events(job['id'])
+                job['approvals'] = self.approvals(job['id'])
             return jobs
 
     def job(self, jid):
@@ -146,7 +183,7 @@ class Store:
     def queue(self):
         with self.lock:
             return [dict(r) for r in self.db.execute(
-                "SELECT id,session_id,status FROM jobs WHERE status IN ('queued','running') ORDER BY id")]
+                "SELECT id,session_id,status FROM jobs WHERE status IN ('queued','running','waiting_approval') ORDER BY id")]
 
     def submit(self, sid, prompt):
         if not isinstance(prompt, str) or not 1 <= len(prompt.strip()) <= 12000:
@@ -161,8 +198,9 @@ class Store:
             if len(queue) >= 16:
                 raise ValueError('The queue is full (16 requests)')
             profile = unpack(self.db.execute('SELECT * FROM profiles WHERE id=?', (session['profile_id'],)).fetchone())
-            cursor = self.db.execute('INSERT INTO jobs(session_id,prompt,mode,config) VALUES (?,?,?,?)',
-                                     (sid, prompt.strip(), session['mode'], json.dumps(profile['config'])))
+            cursor = self.db.execute(
+                'INSERT INTO jobs(session_id,prompt,mode,config,created) VALUES (?,?,?,?,?)',
+                (sid, prompt.strip(), session['mode'], json.dumps(profile['config']), time.time()))
             jid = cursor.lastrowid
             self.db.execute('UPDATE sessions SET title=?, updated=? WHERE id=?',
                             (prompt.strip()[:60] if session['title'] in {'New chat', 'Новый диалог'} else session['title'], time.time(), sid))
@@ -176,14 +214,25 @@ class Store:
             row = self.db.execute("SELECT id FROM jobs WHERE status='queued' ORDER BY id LIMIT 1").fetchone()
             if row is None:
                 return None
-            self.db.execute("UPDATE jobs SET status='running' WHERE id=?", (row['id'],))
+            job = self.job(row['id'])
+            started = time.time()
+            self.db.execute("UPDATE jobs SET status='running', started=? WHERE id=?", (started, row['id']))
+            self._event(row['id'], 'claimed', dict(
+                queue_seconds=round(max(0, started - (job.get('created') or started)), 3)))
             return self.job(row['id'])
 
     def cancel(self, jid):
         with self.lock, self.db:
             job = self.job(jid)
-            if job['status'] == 'queued':
+            if job['status'] in {'queued', 'waiting_approval'}:
                 self.db.execute("UPDATE jobs SET status='cancelled', cancel_requested=1 WHERE id=?", (jid,))
+                pending = self.db.execute(
+                    "SELECT id,call_id FROM approvals WHERE job_id=? AND status='pending'", (jid,)).fetchall()
+                self.db.execute("UPDATE approvals SET status='denied', resolved=? WHERE job_id=? AND status='pending'",
+                                (time.time(), jid))
+                for approval in pending:
+                    self._event(jid, 'approval_resolved', dict(
+                        id=approval['id'], decision='denied', call_id=approval['call_id']))
                 self._event(jid, 'done', dict(status='cancelled'))
             elif job['status'] == 'running':
                 self.db.execute('UPDATE jobs SET cancel_requested=1 WHERE id=?', (jid,))
@@ -193,5 +242,69 @@ class Store:
             job = self.job(jid)
             self.db.execute('UPDATE sessions SET messages=?, updated=? WHERE id=?',
                             (json.dumps(messages, ensure_ascii=False), time.time(), job['session_id']))
-            self.db.execute('UPDATE jobs SET status=? WHERE id=?', (status, jid))
+            self.db.execute('UPDATE jobs SET status=?, runtime=NULL WHERE id=?', (status, jid))
             self._event(jid, 'done', dict(status=status, **metrics))
+
+    def approval_for_call(self, jid, call_id):
+        with self.lock:
+            row = self.db.execute('SELECT * FROM approvals WHERE job_id=? AND call_id=?',
+                                  (jid, call_id)).fetchone()
+            return unpack(row) if row else None
+
+    def approvals(self, jid):
+        with self.lock:
+            return [unpack(row) for row in self.db.execute(
+                'SELECT * FROM approvals WHERE job_id=? ORDER BY id', (jid,))]
+
+    def pause_for_approval(self, jid, runtime, request):
+        payload = json.dumps(runtime, ensure_ascii=False)
+        if len(payload.encode('utf-8')) > 262144:
+            raise ValueError('Approval continuation exceeds the 256 KiB limit')
+        with self.lock, self.db:
+            job = self.job(jid)
+            if job['status'] != 'running':
+                raise ValueError('Only a running job can request approval')
+            cursor = self.db.execute(
+                '''INSERT INTO approvals(job_id,call_id,step,name,handler,arguments,reason,created)
+                   VALUES (?,?,?,?,?,?,?,?)''',
+                (jid, request['call_id'], request['step'], request['name'], request['handler'],
+                 json.dumps(request['arguments'], ensure_ascii=False), request['reason'], time.time()))
+            approval_id = cursor.lastrowid
+            self.db.execute("UPDATE jobs SET status='waiting_approval', runtime=? WHERE id=?", (payload, jid))
+            self._event(jid, 'approval_requested', dict(id=approval_id, **request))
+            return unpack(self.db.execute('SELECT * FROM approvals WHERE id=?', (approval_id,)).fetchone())
+
+    def resolve_approval(self, approval_id, decision):
+        if decision not in {'approved', 'denied', 'always_allow_domain'}:
+            raise ValueError('Unknown approval decision')
+        with self.lock, self.db:
+            approval = unpack(self.db.execute('SELECT * FROM approvals WHERE id=?', (approval_id,)).fetchone())
+            if approval['status'] != 'pending':
+                raise ValueError('Approval was already resolved')
+            job = self.job(approval['job_id'])
+            if job['status'] != 'waiting_approval':
+                raise ValueError('Job is not waiting for approval')
+            event = dict(id=approval_id, decision=decision, call_id=approval['call_id'])
+            status = decision
+            if decision == 'always_allow_domain':
+                if approval['handler'] != 'http_request':
+                    raise ValueError('Permanent domain approval is only available for HTTP requests')
+                domain = http_domain(approval['arguments'].get('url', ''))
+                session = self.session(job['session_id'])
+                profile = unpack(self.db.execute(
+                    'SELECT * FROM profiles WHERE id=?', (session['profile_id'],)).fetchone())
+                for config in [profile['config'], job['config']]:
+                    domains = config['modules']['approvals'].setdefault('always_allow_http_domains', [])
+                    if domain not in domains:
+                        domains.append(domain)
+                self.db.execute('UPDATE profiles SET config=? WHERE id=?',
+                                (json.dumps(profile['config'], ensure_ascii=False), profile['id']))
+                self.db.execute('UPDATE jobs SET config=? WHERE id=?',
+                                (json.dumps(job['config'], ensure_ascii=False), job['id']))
+                status = 'approved'
+                event.update(decision='approved', scope='domain', domain=domain)
+            self.db.execute('UPDATE approvals SET status=?, resolved=? WHERE id=?',
+                            (status, time.time(), approval_id))
+            self.db.execute("UPDATE jobs SET status='queued' WHERE id=?", (job['id'],))
+            self._event(job['id'], 'approval_resolved', event)
+            return event

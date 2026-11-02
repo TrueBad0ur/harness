@@ -11,6 +11,9 @@ services:
       MODEL_NAME: ${MODEL_NAME:-Qwen3.5 9B}
       WORKSPACE: /workspace
       DATA_DIR: /data
+    dns:
+      - 1.1.1.1
+      - 8.8.8.8
     volumes:
       - type: bind
         source: ./workspace

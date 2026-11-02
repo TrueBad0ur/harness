@@ -9,7 +9,7 @@ if [[ -n ${HARNESS_SSH_KEY:-} ]]; then
   ssh_args=(-i "$HARNESS_SSH_KEY")
 fi
 ssh "${ssh_args[@]}" "$remote" "mkdir -p '$remote_dir'"
-tar --exclude='__pycache__' -cf - app tests examples scripts docker-compose.yml .env.example .gitignore README.md README.ru.md SECURITY.md |
+tar --exclude='__pycache__' -cf - app tests examples scripts docker-compose.yml .env.example .gitignore LICENSE README.md README.ru.md SECURITY.md |
   ssh "${ssh_args[@]}" "$remote" "tar -xf - -C '$remote_dir'"
 ssh "${ssh_args[@]}" "$remote" "mkdir -p '$remote_dir/workspace' '$remote_dir/data' '$remote_dir/models' '$remote_dir/runs'"
 for name in project.txt deployment.txt; do
@@ -20,5 +20,5 @@ done
 find app tests examples scripts -type f -not -path '*/__pycache__/*' -print0 |
   sort -z |
   xargs -0 sha256sum > /tmp/harness-source.sha256
-sha256sum docker-compose.yml .env.example .gitignore README.md README.ru.md SECURITY.md >> /tmp/harness-source.sha256
+sha256sum docker-compose.yml .env.example .gitignore LICENSE README.md README.ru.md SECURITY.md >> /tmp/harness-source.sha256
 ssh "${ssh_args[@]}" "$remote" "cd '$remote_dir' && sha256sum -c -" < /tmp/harness-source.sha256

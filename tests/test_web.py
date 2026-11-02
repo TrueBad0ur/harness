@@ -1,12 +1,16 @@
+import json
+import sqlite3
 import tempfile
 import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from unittest.mock import patch
 
-from harness.engine import fit_context
+from harness.engine import Worker, default_config, fit_context
 from harness.agent import Tools
 from harness.store import Store
+from harness.modules.approvals import ApprovalModule
 
 
 class PolicyTest(unittest.TestCase):
@@ -132,8 +136,231 @@ class LocalizationAssetsTest(unittest.TestCase):
         self.assertIn("localStorage.getItem('harness-theme')", script)
         self.assertIn(':root[data-theme="dark"]', style)
 
+    def test_internals_tab_has_localized_interactive_pipeline(self):
+        web = Path(__file__).resolve().parents[1] / 'app' / 'harness' / 'web'
+        html = (web / 'index.html').read_text(encoding='utf-8')
+        script = (web / 'app.js').read_text(encoding='utf-8')
+        style = (web / 'style.css').read_text(encoding='utf-8')
+        self.assertIn('id="internals-tab"', html)
+        self.assertIn('id="internals-view"', html)
+        self.assertIn('id="internals-actors"', html)
+        self.assertIn('id="internals-pipeline"', html)
+        self.assertIn('const internalsSteps =', script)
+        self.assertIn('<tool_call>', script)
+        self.assertIn("actor:{en:'LLAMA.CPP'", script)
+        self.assertIn('.internals-actors', style)
+        self.assertIn('function advanceInternals', script)
+        self.assertIn("setTab('internals')", script)
+        self.assertIn('approval_requested', script)
+        self.assertIn('policy_denied', script)
+        self.assertIn('model_metrics', script)
+        self.assertIn('public_addresses', script)
+        self.assertIn('ModulePipeline', script)
+        self.assertIn('SQLITE / LOGS', script)
+        self.assertIn('.internals-system-map', style)
+        self.assertIn('.internals-stage', style)
+        self.assertIn('.internals-packet', style)
+
+    def test_browser_routes_have_server_side_spa_fallback(self):
+        root = Path(__file__).resolve().parents[1]
+        script = (root / 'app' / 'harness' / 'web' / 'app.js').read_text(encoding='utf-8')
+        server = (root / 'app' / 'harness' / 'server.py').read_text(encoding='utf-8')
+        self.assertIn('function applyRoute()', script)
+        self.assertIn('history.pushState', script)
+        self.assertIn("`/chat/${encodeURIComponent(session.id)}`", script)
+        self.assertIn("`/workshop/${encodeURIComponent(draftId)}`", script)
+        self.assertIn("navigate('/internals')", script)
+        self.assertIn("parts[0] in {'chat', 'workshop', 'internals', 'logs'}", server)
+
+    def test_logs_tab_has_per_chat_metrics_and_raw_events(self):
+        web = Path(__file__).resolve().parents[1] / 'app' / 'harness' / 'web'
+        html = (web / 'index.html').read_text(encoding='utf-8')
+        script = (web / 'app.js').read_text(encoding='utf-8')
+        style = (web / 'style.css').read_text(encoding='utf-8')
+        self.assertIn('id="logs-tab"', html)
+        self.assertIn('id="logs-view"', html)
+        self.assertIn('id="logs-summary"', html)
+        self.assertIn('id="logs-events"', html)
+        self.assertIn('function renderLogs()', script)
+        self.assertIn('jobs.slice().reverse().map(job =>', script)
+        self.assertIn('job.events.slice().reverse().map(event =>', script)
+        self.assertIn('<details class="log-job"', script)
+        self.assertIn('<summary class="log-job-summary">', script)
+        self.assertIn('model_metrics', script)
+        self.assertIn('tool_metrics', script)
+        self.assertIn("`/logs/${encodeURIComponent(session.id)}`", script)
+        self.assertIn('.logs-summary', style)
+
+    def test_approval_and_firewall_controls_are_exposed_in_workshop(self):
+        web = Path(__file__).resolve().parents[1] / 'app' / 'harness' / 'web'
+        html = (web / 'index.html').read_text(encoding='utf-8')
+        script = (web / 'app.js').read_text(encoding='utf-8')
+        self.assertIn('data-module-name="approvals"', html)
+        self.assertIn('id="http-allowlist"', html)
+        self.assertIn('data-module-key="block_private_networks"', html)
+        self.assertIn('data-approval=', script)
+        self.assertIn("api('approvals/'", script)
+        self.assertIn("await selectSession(session.id, false, 'chat')", script)
+        self.assertIn('data-decision="always_allow_domain"', script)
+        self.assertIn('id="approval-rules"', html)
+        self.assertNotIn('data-module-key="always_allow_http_domains"', html)
+        self.assertIn('function renderApprovalRules()', script)
+        self.assertIn('data-remove-approval-domain', script)
+
 
 class StoreTest(unittest.TestCase):
+    def test_http_domain_can_be_approved_for_current_and_future_jobs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            store = Store(root / 'db')
+            profile = store.profiles()[0]
+            session = store.create_session('agent', profile['id'])
+            job = store.submit(session['id'], 'fetch weather')
+            store.claim()
+            store.pause_for_approval(job['id'], {
+                'messages': [], 'step': 1, 'response': {}, 'call_index': 0,
+                'results': [], 'seconds': 0,
+            }, {
+                'call_id': 'call-http', 'step': 1, 'name': 'http_request',
+                'handler': 'http_request', 'arguments': {
+                    'url': 'https://api.open-meteo.com/v1/forecast',
+                    'method': 'GET', 'body': ''},
+                'reason': 'External request',
+            })
+            approval = store.approvals(job['id'])[0]
+            resolved = store.resolve_approval(approval['id'], 'always_allow_domain')
+
+            saved = store.profiles()[0]['config']['modules']['approvals']
+            snapshot = store.job(job['id'])['config']['modules']['approvals']
+            self.assertEqual(saved['always_allow_http_domains'], ['api.open-meteo.com'])
+            self.assertEqual(snapshot['always_allow_http_domains'], ['api.open-meteo.com'])
+            event = next(item for item in store.events(job['id'])
+                         if item['kind'] == 'approval_resolved')
+            self.assertEqual(event['data']['scope'], 'domain')
+            self.assertEqual(event['data']['domain'], 'api.open-meteo.com')
+            self.assertEqual(resolved['domain'], 'api.open-meteo.com')
+            decision = ApprovalModule(store, store.job(job['id']), snapshot).before_tool({
+                'writes': True, 'handler': 'http_request', 'call': {'id': 'future-call'},
+                'arguments': {'url': 'https://api.open-meteo.com/other'},
+            })
+            self.assertEqual(decision['action'], 'allow')
+            self.assertEqual(decision['approval_domain'], 'api.open-meteo.com')
+            store.db.close()
+
+    def test_existing_database_migrates_module_and_analytics_columns(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'db'
+            config = default_config()
+            del config['modules']
+            db = sqlite3.connect(path)
+            db.executescript('''
+                CREATE TABLE profiles(id TEXT PRIMARY KEY, config TEXT NOT NULL);
+                CREATE TABLE sessions(id TEXT PRIMARY KEY, title TEXT NOT NULL, mode TEXT NOT NULL,
+                    profile_id TEXT NOT NULL REFERENCES profiles(id), messages TEXT NOT NULL, updated REAL NOT NULL);
+                CREATE TABLE jobs(id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL REFERENCES sessions(id),
+                    prompt TEXT NOT NULL, mode TEXT NOT NULL, config TEXT NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'queued', cancel_requested INTEGER NOT NULL DEFAULT 0);
+                CREATE TABLE events(id INTEGER PRIMARY KEY AUTOINCREMENT, job_id INTEGER NOT NULL REFERENCES jobs(id),
+                    kind TEXT NOT NULL, data TEXT NOT NULL);
+            ''')
+            db.execute('INSERT INTO profiles VALUES (?,?)', ('default', json.dumps(config)))
+            db.commit()
+            db.close()
+
+            store = Store(path)
+            job_columns = {row['name'] for row in store.db.execute('PRAGMA table_info(jobs)')}
+            event_columns = {row['name'] for row in store.db.execute('PRAGMA table_info(events)')}
+            self.assertTrue({'runtime', 'created', 'started'} <= job_columns)
+            self.assertIn('created', event_columns)
+            self.assertEqual(set(store.profiles()[0]['config']['modules']),
+                             {'firewall', 'approvals', 'analytics'})
+            store.db.close()
+
+    def test_worker_records_queue_and_model_analytics(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            store = Store(root / 'db')
+            session = store.create_session('chat', store.profiles()[0]['id'])
+            job = store.submit(session['id'], 'hello')
+
+            def answer(_endpoint, _messages, _schemas, _config, _delta, on_metrics):
+                on_metrics({'prompt_tokens': 24, 'completion_tokens': 7,
+                            'total_tokens': 31, 'seconds': 0.25,
+                            'finish_reason': 'stop'})
+                return {'role': 'assistant', 'content': 'Hello.'}
+
+            worker = Worker(store, root, 'http://unused')
+            with patch('harness.engine.token_count', return_value=24), \
+                    patch('harness.engine.complete', side_effect=answer):
+                worker.process(store.claim())
+
+            events = store.events(job['id'])
+            self.assertTrue(all(event['created'] for event in events))
+            claimed = next(event for event in events if event['kind'] == 'claimed')
+            self.assertGreaterEqual(claimed['data']['queue_seconds'], 0)
+            metrics = next(event for event in events if event['kind'] == 'model_metrics')
+            self.assertEqual(metrics['data']['total_tokens'], 31)
+            self.assertEqual(metrics['data']['finish_reason'], 'stop')
+            store.db.close()
+
+    def test_approval_pauses_and_resumes_without_repeating_model_call(self):
+        responses = [
+            {'role': 'assistant', 'content': None, 'tool_calls': [{
+                'id': 'call-write', 'type': 'function', 'function': {
+                    'name': 'write_file', 'arguments': '{"path":"result.txt","content":"done"}'}}]},
+            {'role': 'assistant', 'content': 'Finished.'},
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            store = Store(root / 'db')
+            session = store.create_session('agent', store.profiles()[0]['id'])
+            job = store.submit(session['id'], 'write result.txt')
+            worker = Worker(store, root, 'http://unused')
+            with patch('harness.engine.token_count', return_value=10), \
+                    patch('harness.engine.complete', side_effect=responses) as complete:
+                worker.process(store.claim())
+                paused = store.job(job['id'])
+                self.assertEqual(paused['status'], 'waiting_approval')
+                self.assertFalse((root / 'result.txt').exists())
+                store.db.close()
+                store = Store(root / 'db')
+                approval = store.approvals(job['id'])[0]
+                self.assertEqual(approval['status'], 'pending')
+                store.resolve_approval(approval['id'], 'approved')
+                worker = Worker(store, root, 'http://unused')
+                worker.process(store.claim())
+            self.assertEqual((root / 'result.txt').read_text(), 'done')
+            self.assertEqual(store.job(job['id'])['status'], 'complete')
+            self.assertEqual(complete.call_count, 2)
+            tool = next(event for event in store.events(job['id']) if event['kind'] == 'tool_start')
+            self.assertEqual(tool['data']['approval_id'], approval['id'])
+            store.db.close()
+
+    def test_denied_approval_returns_an_error_to_the_model(self):
+        responses = [
+            {'role': 'assistant', 'content': None, 'tool_calls': [{
+                'id': 'call-delete', 'type': 'function', 'function': {
+                    'name': 'write_file', 'arguments': '{"path":"blocked.txt","content":"no"}'}}]},
+            {'role': 'assistant', 'content': 'The action was denied.'},
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            store = Store(root / 'db')
+            session = store.create_session('agent', store.profiles()[0]['id'])
+            job = store.submit(session['id'], 'write blocked.txt')
+            worker = Worker(store, root, 'http://unused')
+            with patch('harness.engine.token_count', return_value=10), \
+                    patch('harness.engine.complete', side_effect=responses):
+                worker.process(store.claim())
+                approval = store.approvals(job['id'])[0]
+                store.resolve_approval(approval['id'], 'denied')
+                worker.process(store.claim())
+            self.assertFalse((root / 'blocked.txt').exists())
+            tool = next(event for event in store.events(job['id']) if event['kind'] == 'tool_result')
+            self.assertIn('denied by user', tool['data']['result'])
+            self.assertEqual(store.job(job['id'])['status'], 'complete')
+            store.db.close()
+
     def test_defaults_and_legacy_default_profile_are_english(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / 'db'

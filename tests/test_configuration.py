@@ -23,6 +23,13 @@ class PublicConfigurationTest(unittest.TestCase):
         self.assertIn('/models/${MODEL_FILE:-Qwen3.5-9B-Q4_K_M.gguf}', compose)
         self.assertIn('${GPU_DEVICE:-Vulkan0}', compose)
 
+    def test_web_uses_public_dns_instead_of_host_fake_ip_dns(self):
+        compose = (ROOT / 'docker-compose.yml').read_text(encoding='utf-8')
+        web = compose.split('  model:', 1)[0]
+        self.assertIn('dns:', web)
+        self.assertIn('- 1.1.1.1', web)
+        self.assertIn('- 8.8.8.8', web)
+
 
 if __name__ == '__main__':
     unittest.main()

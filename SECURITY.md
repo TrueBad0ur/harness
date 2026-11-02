@@ -17,11 +17,12 @@ Reviewed on 2026-11-02.
 - The HTTP server is limited to 64 threads and a queue of 32. An SSE connection lasts at most five minutes and is then reconnected by the browser.
 - Containers use read-only root filesystems, no Linux capabilities, `no-new-privileges` and PID/RAM/CPU limits. Persistent directories use only bind mounts from the project directory; there are no named volumes.
 - Responses include CSP, iframe denial, MIME-sniffing protection, a referrer policy and a restrictive browser permissions policy. Mutating API requests validate same-origin when an `Origin` header is present.
+- Web jobs have removable approval, firewall and analytics modules. By default, side-effecting tool calls require a durable one-time approval; HTTP requires an allowlisted domain and rejects private/special-use addresses resolved through DNS-over-HTTPS at `1.1.1.1` or fallback `8.8.8.8`; operation counts are bounded; likely secrets are blocked/redacted; and instruction-like file content is flagged before being returned to the model.
 
 ## Residual high risk
 
 The application intentionally has no authentication. Anyone who can reach the configured web port can see shared chats and use enabled `run_script` and `http_request` tools.
 
-`scope` protects built-in harness file operations, but it is not a sandbox for executed code. A script runs inside the web container and can access all of `/workspace`, `/data` and the container network. `http_request` can reach internal services. Do not expose this UI to the Internet or an untrusted LAN; restrict it with a firewall or VPN. Supporting untrusted users would require authentication and a separate isolated runner, which the current architecture does not provide.
+`scope` protects built-in harness file operations, but it is not a sandbox for executed code. A script runs inside the web container and can access all of `/workspace`, `/data` and the container network. The HTTP firewall reduces SSRF risk but can be disabled per profile and DNS resolution still has a time-of-check/time-of-use boundary. Do not expose this UI to the Internet or an untrusted LAN; restrict it with a firewall or VPN. Supporting untrusted users would require authentication and a separate isolated runner, which the current architecture does not provide.
 
 Images were scanned with an up-to-date Trivy database for HIGH and CRITICAL findings. The initial web scan found five HIGH findings in unused `pip` vendored libraries. After removing `pip`, the repeated scan reported zero HIGH/CRITICAL findings. The pinned llama.cpp image also reported zero HIGH/CRITICAL findings. Repeat the scan whenever either image is updated.

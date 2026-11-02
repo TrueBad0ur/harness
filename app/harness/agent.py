@@ -2,6 +2,7 @@
 
 import argparse
 import hashlib
+import http.client
 import itertools
 import json
 import os
@@ -10,12 +11,15 @@ import selectors
 import shlex
 import shutil
 import signal
+import socket
 import subprocess
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
+
+from .resolver import public_addresses
 
 
 DEMO_TASK = (
@@ -32,6 +36,44 @@ SYSTEM = (
     'Do not repeat completed actions unless a tool result shows a problem. '
     'Once you have verified the requested output, stop calling tools and give a concise final answer.'
 )
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+class PublicDNSConnectionMixin:
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._create_connection = self._public_connection
+
+    def _public_connection(self, address, timeout, source_address):
+        errors = []
+        for resolved in public_addresses(address[0]):
+            try:
+                return socket.create_connection((resolved, address[1]), timeout, source_address)
+            except OSError as exc:
+                errors.append(str(exc))
+        raise OSError('Could not connect to a public DNS address: ' + '; '.join(errors))
+
+
+class PublicDNSHTTPConnection(PublicDNSConnectionMixin, http.client.HTTPConnection):
+    pass
+
+
+class PublicDNSHTTPSConnection(PublicDNSConnectionMixin, http.client.HTTPSConnection):
+    pass
+
+
+class PublicDNSHTTPHandler(urllib.request.HTTPHandler):
+    def http_open(self, req):
+        return self.do_open(PublicDNSHTTPConnection, req)
+
+
+class PublicDNSHTTPSHandler(urllib.request.HTTPSHandler):
+    def https_open(self, req):
+        return self.do_open(PublicDNSHTTPSConnection, req, context=self._context)
 
 
 def tool_schema(name, description, properties):
@@ -260,7 +302,9 @@ class Tools:
             request = urllib.request.Request(args['url'], data=body, method=method,
                                              headers={'User-Agent': 'HarnessLab/1.0'})
             try:
-                response = urllib.request.urlopen(request, timeout=15)
+                response = urllib.request.build_opener(
+                    urllib.request.ProxyHandler({}), NoRedirect,
+                    PublicDNSHTTPHandler, PublicDNSHTTPSHandler).open(request, timeout=15)
             except urllib.error.HTTPError as exc:
                 response = exc
             with response:
@@ -333,7 +377,7 @@ class Tools:
             return '\n'.join(found)[:12000] or 'No matches in the inspected files.'
 
 
-def complete(endpoint, messages, tools=None, settings=None, on_delta=None):
+def complete(endpoint, messages, tools=None, settings=None, on_delta=None, on_metrics=None):
     payload = {
         'model': 'local-agent', 'messages': messages, 'tools': TOOL_SCHEMAS if tools is None else tools,
         'tool_choice': 'auto', 'parallel_tool_calls': False,
@@ -347,14 +391,18 @@ def complete(endpoint, messages, tools=None, settings=None, on_delta=None):
         payload.pop('tool_choice')
     if on_delta:
         payload['stream'] = True
+        payload['stream_options'] = {'include_usage': True}
     req = urllib.request.Request(
         endpoint.rstrip('/') + '/chat/completions',
         data=json.dumps(payload).encode(), headers={'Content-Type': 'application/json'})
+    started = time.monotonic()
+    first_token_seconds = None
     with urllib.request.urlopen(req, timeout=120) as response:
         if on_delta:
             message = {'role': 'assistant', 'content': ''}
             calls = {}
             finish_reason = None
+            usage = {}
             for line in response:
                 if not line.startswith(b'data: '):
                     continue
@@ -362,10 +410,14 @@ def complete(endpoint, messages, tools=None, settings=None, on_delta=None):
                 if data == b'[DONE]':
                     break
                 chunk = json.loads(data)
+                if chunk.get('usage'):
+                    usage = chunk['usage']
                 if not chunk.get('choices'):
                     continue
                 choice = chunk['choices'][0]
                 delta = choice.get('delta', {})
+                if first_token_seconds is None and (delta.get('content') or delta.get('tool_calls')):
+                    first_token_seconds = round(time.monotonic() - started, 3)
                 text = delta.get('content') or ''
                 message['content'] += text
                 on_delta(text)
@@ -382,9 +434,24 @@ def complete(endpoint, messages, tools=None, settings=None, on_delta=None):
             if calls:
                 message['tool_calls'] = [calls[i] for i in sorted(calls)]
             result = {'choices': [{'finish_reason': finish_reason, 'message': message}]}
+            if usage:
+                result['usage'] = usage
         else:
             result = json.load(response)
     choice = result['choices'][0]
+    if on_metrics:
+        usage = result.get('usage') or {}
+        seconds = round(time.monotonic() - started, 3)
+        completion_tokens = usage.get('completion_tokens')
+        on_metrics({
+            'prompt_tokens': usage.get('prompt_tokens'),
+            'completion_tokens': completion_tokens,
+            'total_tokens': usage.get('total_tokens'),
+            'seconds': seconds,
+            'first_token_seconds': first_token_seconds,
+            'tokens_per_second': round(completion_tokens / seconds, 2) if completion_tokens and seconds else None,
+            'finish_reason': choice.get('finish_reason'),
+        })
     if choice['finish_reason'] == 'length':
         raise RuntimeError('Model reached the output token limit; task is incomplete')
     return choice['message']

@@ -74,6 +74,8 @@ class Handler(BaseHTTPRequestHandler):
             if len(parts) == 1 and parts[0] in static:
                 filename, mime = static[parts[0]]
                 return self.send_bytes((ROOT / 'web' / filename).read_bytes(), mime + '; charset=utf-8')
+            if parts[0] in {'chat', 'workshop', 'internals', 'logs'} and len(parts) <= 2:
+                return self.send_bytes((ROOT / 'web' / 'index.html').read_bytes(), 'text/html; charset=utf-8')
             if parts == ['api', 'health']:
                 return self.send_json({'status': 'ok', 'worker_alive': self.server.worker.thread.is_alive()})
             if parts == ['api', 'model']:
@@ -128,7 +130,7 @@ class Handler(BaseHTTPRequestHandler):
                     self.wfile.flush()
                     if events[-1]['kind'] == 'done':
                         return
-                if self.store.job(jid)['status'] not in ['queued', 'running'] and not events:
+                if self.store.job(jid)['status'] not in ['queued', 'running', 'waiting_approval'] and not events:
                     return
                 if time.monotonic() - heartbeat > 10:
                     self.wfile.write(b': heartbeat\n\n')
@@ -160,6 +162,9 @@ class Handler(BaseHTTPRequestHandler):
             if len(parts) == 4 and parts[:2] == ['api', 'jobs'] and parts[3] == 'cancel':
                 self.store.cancel(int(parts[2]))
                 return self.send_json({'ok': True})
+            if len(parts) == 3 and parts[:2] == ['api', 'approvals']:
+                result = self.store.resolve_approval(int(parts[2]), body['decision'])
+                return self.send_json({'ok': True, **result})
             self.send_json({'error': 'Not found'}, 404)
         except KeyError as exc:
             self.send_json({'error': f'Missing field or record: {exc}'}, 400)
