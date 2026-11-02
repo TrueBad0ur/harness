@@ -1,0 +1,260 @@
+# Local agent harness
+
+[Русская версия](README.ru.md)
+
+A self-hosted agent interface for running local Qwen3.5 GGUF models through llama.cpp. It adds persistent chats, configurable profiles, tool calls, workspace restrictions and a web UI.
+
+The model handles one generation at a time. Profiles, chats and settings are shared by all visitors; authentication is intentionally not included.
+
+## Requirements
+
+- Linux with Docker and Docker Compose
+- a Vulkan-capable GPU supported by llama.cpp
+- approximately 6 GB of disk space for the model
+- enough VRAM/RAM for the selected model
+- Python 3 for model download and maintenance scripts
+
+By default both APIs bind to `127.0.0.1`: the web UI uses port `18081`, the model API uses `18080`, and llama.cpp uses `Vulkan0`. Copy `.env.example` to `.env` to change these values without editing Compose.
+
+## Quick start
+
+```bash
+git clone <repository-url> harness
+cd harness
+mkdir -p data workspace models runs
+cp .env.example .env
+python3 scripts/download_model.py
+docker compose up -d --build
+docker compose ps
+```
+
+Wait until the model has loaded:
+
+```bash
+curl --fail http://127.0.0.1:18080/health
+curl --fail http://127.0.0.1:18081/api/health
+```
+
+The model endpoint may return HTTP 503 during startup. Open the UI after both checks succeed:
+
+```text
+http://127.0.0.1:18081
+```
+
+## Choosing a model
+
+The downloader supports three pinned Q4_K_M models:
+
+```bash
+python3 scripts/download_model.py 9b
+python3 scripts/download_model.py 2b
+python3 scripts/download_model.py 0.8b
+```
+
+List the available choices without downloading:
+
+```bash
+python3 scripts/download_model.py --list
+```
+
+Select the downloaded model in `.env`, then recreate the model container:
+
+```dotenv
+MODEL_FILE=Qwen3.5-2B-Q4_K_M.gguf
+MODEL_NAME="Qwen3.5 2B"
+```
+
+```bash
+docker compose up -d --force-recreate model web
+```
+
+Use `9b` for the best agent behavior, `2b` for a much smaller and faster model, or `0.8b` for minimal resource use. Small models are more likely to produce invalid or repeated tool calls.
+
+## Using the web interface
+
+1. Select an agent profile in the left sidebar.
+2. Start a chat and describe the task.
+3. Watch model output, tool arguments and tool results in the timeline.
+4. Open **Workshop** to change instructions, limits, tools and filesystem scopes.
+5. Save the profile before using its new configuration.
+
+Every message runs in agent mode. The model may answer directly or call enabled tools. Saved profile changes apply to later messages, including messages in an existing chat, but not to requests already queued.
+
+Only one generation runs at a time. Additional requests enter a durable queue. Closing the browser does not cancel a request; use **Stop** to cancel it. Reopening the page restores chat history and execution state.
+
+English is the default language. The top-right controls switch between English and Russian and between light and dark themes. Both choices are stored in browser `localStorage`.
+
+## Agent profiles
+
+A profile controls:
+
+- the system prompt;
+- maximum agent steps and response tokens;
+- context size and temperature;
+- tools visible to the model;
+- filesystem scope for each file-related tool;
+- whether mutating and external actions are allowed.
+
+Disabling **Allow actions** hides tools that write files, delete or move paths, make HTTP requests, change permissions or run scripts.
+
+Profiles and chats can be deleted in the UI. A profile cannot be deleted while chats reference it, and the final remaining profile cannot be deleted.
+
+## Workspace and scopes
+
+The local `workspace/` directory is mounted into the web container as `/workspace`.
+
+- scope `.` grants access to the workspace root;
+- scope `notes` restricts a tool to `workspace/notes`;
+- scopes must refer to existing directories;
+- absolute paths, `..` escapes and links outside the selected scope are rejected.
+
+Example:
+
+```bash
+mkdir -p workspace/notes
+printf '%s\n' 'Project code: LANTERN-42' > workspace/notes/fact.txt
+```
+
+Create a profile in Workshop, leave only `read_file`, set its scope to `notes`, and ask:
+
+```text
+Read fact.txt and report the project code.
+```
+
+A request for `../project.txt` will be rejected.
+
+Available operations include file listing and reading, text search, hashing, writing and replacing text, directory creation, copying, moving, deletion, `chmod`, HTTP requests and script execution.
+
+`run_script` executes `.sh` files through Bash. Other files must first be made executable with `chmod`. Script arguments are parsed as arguments, not shell syntax. Combined stdout/stderr is returned to the model. Output is limited to 12,000 bytes and execution to 20 seconds.
+
+Filesystem scope is a path control for built-in tools, not an operating-system sandbox. A trusted script runs with the permissions and network access of the web container and can access all mounted workspace data.
+
+## Command-line mode
+
+Run the agent without the web interface:
+
+```bash
+PYTHONPATH=app python3 -m harness.agent \
+  'Read project.txt and deployment.txt. Create an English summary in report.md, then read it back.'
+```
+
+The CLI exposes `list_files`, `read_file` and `write_file` by default. It prints calls and results and saves the full trace to `runs/latest.jsonl`.
+
+Use a custom trace file:
+
+```bash
+PYTHONPATH=app python3 -m harness.agent \
+  --trace runs/experiment.jsonl \
+  'Inspect the workspace and summarize its contents.'
+```
+
+Run the included end-to-end example:
+
+```bash
+bash scripts/demo.sh
+cat workspace/report.md
+```
+
+## Data and persistence
+
+All persistent paths are local bind mounts; Docker named volumes are not used.
+
+- `workspace/` contains files available to tools;
+- `data/harness.sqlite3` contains profiles, chats, messages, jobs and events;
+- `models/` contains the GGUF model;
+- `runs/` contains CLI traces and browser-check artifacts.
+
+Do not remove `data/` if chat history and profiles must survive. Deleting a chat removes its database history but does not delete files created in `workspace/`.
+
+When the context limit is reached, the oldest complete conversation turns are omitted from the next model request. Full history remains stored in SQLite.
+
+## Service management
+
+```bash
+docker compose ps
+docker compose logs -f --tail 50 web
+docker compose logs -f --tail 50 model
+docker compose restart web
+docker compose stop
+docker compose up -d
+```
+
+Stop only the model to release GPU memory, then start it again when needed:
+
+```bash
+docker compose stop model
+docker compose start model
+```
+
+Other processes using the same GPU will compete with model generation for VRAM and compute resources.
+
+## Deploying to the configured server
+
+From the workstation repository:
+
+```bash
+HARNESS_REMOTE=user@example.com \
+HARNESS_REMOTE_DIR=apps/harness \
+HARNESS_SSH_KEY=~/.ssh/id_ed25519 \
+bash scripts/sync.sh
+```
+
+The script copies source, configuration and documentation to the selected SSH destination, verifies SHA256 hashes, and does not overwrite existing workspace files. `HARNESS_REMOTE_DIR` defaults to `harness` in the remote user's home. The SSH key is optional. Models, databases, generated files and logs are not transferred.
+
+Rebuild on the server when application or container files change:
+
+```bash
+ssh user@example.com
+cd apps/harness
+docker compose up -d --build
+docker compose ps
+```
+
+## Tests and checks
+
+Run focused tests individually:
+
+```bash
+PYTHONPATH=app python3 -m unittest tests.test_agent.ToolsTest.test_workspace_boundary
+PYTHONPATH=app python3 -m unittest tests.test_agent.ToolsTest.test_file_roundtrip
+PYTHONPATH=app python3 -m unittest tests.test_agent.LoopTest.test_tool_result_returns_to_model
+PYTHONPATH=app python3 -m unittest tests.test_web.PolicyTest.test_alias_scope_and_readonly
+```
+
+Live API checks:
+
+```bash
+python3 scripts/check_web.py history
+python3 scripts/check_web.py tools
+python3 scripts/check_web.py queue
+python3 scripts/check_web.py cancel
+```
+
+Validate all operations inside the running web container:
+
+```bash
+docker exec -i -e PYTHONPATH=/app harness-web-1 \
+  python3 - < scripts/check_operations.py
+```
+
+## Security notes
+
+- The web interface has no authentication. Do not expose it directly to the public internet.
+- HTTP and script tools can access resources reachable from the web container.
+- Tool scopes reduce accidental file access but do not isolate executable code.
+- The model can make incorrect decisions. Validate important results independently.
+- Review [SECURITY.md](SECURITY.md) before changing network exposure or enabling tools for untrusted users.
+
+## Model configuration
+
+The downloader retrieves a pinned revision of the selected model and verifies its SHA256 hash. llama.cpp runs with one generation slot, an 8,192-token context, four CPU threads and all model layers on the selected Vulkan device.
+
+The 9B Q4_K_M file is about 5.7 GB, 2B is about 1.3 GB, and 0.8B is about 0.5 GB. Actual VRAM use and performance depend on hardware, context size and prompt length.
+
+## References
+
+- [Qwen3.5-9B model card](https://huggingface.co/Qwen/Qwen3.5-9B)
+- [Qwen3.5-9B GGUF](https://huggingface.co/unsloth/Qwen3.5-9B-GGUF)
+- [Qwen3.5-2B GGUF](https://huggingface.co/unsloth/Qwen3.5-2B-GGUF)
+- [Qwen3.5-0.8B GGUF](https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF)
+- [llama.cpp Docker documentation](https://github.com/ggml-org/llama.cpp/blob/master/docs/docker.md)

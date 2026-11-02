@@ -1,0 +1,3 @@
+Project name: Lantern
+Purpose: Track Japanese vocabulary study sessions.
+This is a fictional project used only for the harness demo.
