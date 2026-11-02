@@ -30,6 +30,19 @@ class PublicConfigurationTest(unittest.TestCase):
         self.assertIn('- 1.1.1.1', web)
         self.assertIn('- 8.8.8.8', web)
 
+    def test_readmes_document_current_internals_firewall_and_browser_check(self):
+        english = (ROOT / 'README.md').read_text(encoding='utf-8')
+        russian = (ROOT / 'README.ru.md').read_text(encoding='utf-8')
+        for readme in (english, russian):
+            self.assertIn('12', readme)
+            self.assertIn('read_file', readme)
+            self.assertIn('search_text', readme)
+            self.assertIn('tree', readme)
+            self.assertIn('file_info', readme)
+            self.assertIn('append_file', readme)
+            self.assertIn('scripts/check_browser.py', readme)
+            self.assertIn('Playwright', readme)
+
 
 if __name__ == '__main__':
     unittest.main()

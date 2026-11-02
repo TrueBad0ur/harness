@@ -93,7 +93,7 @@ Only one generation runs at a time. Additional requests enter a durable queue. C
 
 English is the default language. The top-right controls switch between English and Russian and between light and dark themes. Both choices are stored in browser `localStorage`.
 
-The **Internals** tab is an interactive, slowed-down walkthrough of one tool-call loop. Click the highlighted stage to pass its example object to the next stage and inspect the corresponding code. The **Logs** tab shows per-chat queue timing, model token usage and latency, tool duration/result size, approvals, policy decisions, errors and raw event JSON.
+The **Internals** tab is an interactive 12-stage walkthrough of a complete request: browser submission, durable queue and context assembly, llama.cpp formatting, model token prediction, tool-call parsing, firewall and approval modules, Python tool execution, result inspection, the next model step, and persistence in SQLite/Logs. Click the highlighted stage to pass its example object to the next stage and inspect the corresponding code. The **Logs** tab shows per-chat queue timing, model token usage and latency, tool duration/result size, approvals, policy decisions, errors and raw event JSON.
 
 Views have stable URLs: `/chat/<chat-id>`, `/workshop/<profile-id>`, `/logs/<chat-id>` and `/internals`. They can be bookmarked, reloaded and navigated with the browser Back/Forward buttons. Opening `/` restores the last available chat.
 
@@ -119,6 +119,8 @@ Workshop configures independent runtime modules around every tool call:
 - **Approvals** pauses every mutating or external action. The pending call and continuation are stored in SQLite and survive a web-container restart. HTTP requests can be approved once or permanently for that exact domain in the current profile; permanent approval never bypasses the firewall allowlist or its other policies. The Workshop list can revoke permanent domain approval.
 - **Firewall** enforces per-job tool/HTTP/script limits, an exact or `*.example.com` HTTP allowlist, optional private/special-use network blocking, secret blocking/redaction and prompt-injection warnings for file/search results. HTTP hostnames are resolved through DNS-over-HTTPS using `1.1.1.1`, with `8.8.8.8` as fallback, so intercepted host DNS is not trusted. An empty HTTP allowlist denies all HTTP calls.
 - **Analytics** records queue delay, model tokens/latency/finish reason, tool duration/result size, approvals, policy events, errors and completion time for the Logs view.
+
+Secret detection is regex-based. A matching secret in tool-call arguments blocks the call; matching fragments in tool results are replaced with `[REDACTED BY FIREWALL]`. Ordinary assistant text is not scanned. Prompt-injection detection is also a regex heuristic: it currently checks mostly English instruction-like phrases only in `read_file` and `search_text` results. A match adds a warning for the model and a `policy_alert` event, but does not block the result or guarantee that the model will ignore it.
 
 Each module is a separate file under `app/harness/modules/` and is registered in `modules/__init__.py`. Removing it from the registry and default configuration removes it from validation and the runtime pipeline. These web-runtime modules do not wrap the minimal CLI mode.
 
@@ -146,7 +148,7 @@ Read fact.txt and report the project code.
 
 A request for `../project.txt` will be rejected.
 
-Available operations include file listing and reading, text search, hashing, writing and replacing text, directory creation, copying, moving, deletion, `chmod`, HTTP requests and script execution.
+Available operations are `list_files`, `read_file`, `search_text`, `file_info`, `tree`, `sha256`, `write_file`, `append_file`, `replace_text`, `make_directory`, `copy_path`, `move_path`, `delete_path`, `chmod`, `http_request` and `run_script`.
 
 `run_script` executes `.sh` files through Bash. Other files must first be made executable with `chmod`. Script arguments are parsed as arguments, not shell syntax. Combined stdout/stderr is returned to the model. Output is limited to 12,000 bytes and execution to 20 seconds.
 
@@ -259,6 +261,16 @@ Validate all operations inside the running web container:
 docker exec -i -e PYTHONPATH=/app harness-web-1 \
   python3 - < scripts/check_operations.py
 ```
+
+The optional browser end-to-end check requires Playwright and its Chromium browser on the workstation:
+
+```bash
+python3 -m pip install playwright
+python3 -m playwright install chromium
+HARNESS_URL=http://127.0.0.1:18081 python3 scripts/check_browser.py
+```
+
+It exercises localization, themes, stable routes, real tool calls, approvals, Logs, deletion guards and responsive layouts. Screenshots are written under `runs/`.
 
 ## Security notes
 
