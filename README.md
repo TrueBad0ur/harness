@@ -18,7 +18,7 @@ The model handles one generation at a time. Profiles, chats and settings are sha
 ## Requirements
 
 - Linux with Docker and Docker Compose
-- a Vulkan-capable GPU supported by llama.cpp
+- a Vulkan-capable GPU supported by llama.cpp (or CPU-only mode, see Build and run)
 - approximately 6 GB of disk space for the model
 - enough VRAM/RAM for the selected model
 - Python 3 for model download and maintenance scripts
@@ -27,16 +27,72 @@ By default both APIs bind to `127.0.0.1`: the web UI uses port `18081`, the dire
 
 `ALLOWED_HOSTS=*` accepts dynamic SSH forwards and arbitrary infrastructure hostnames. A public reverse-proxy deployment should replace it with an explicit comma-separated list such as `ALLOWED_HOSTS=192.0.2.10,harness.example.com,localhost,127.0.0.1`; strict mode rejects DNS-rebinding Host headers.
 
-## Quick start
+## Build and run
+
+Both modes use the same images; the CPU override only replaces the model image and removes the GPU device. Prepare the directories and the environment file once:
 
 ```bash
 git clone <repository-url> harness
 cd harness
 mkdir -p data workspace models runs
 cp .env.example .env
-python3 scripts/download_model.py
-docker compose up -d --build
+```
+
+Edit `.env` (every variable is optional; the defaults match the GPU quick start):
+
+| Variable | Purpose | Default |
+|---|---|---|
+| `MODEL_FILE` | GGUF file in `models/` | `Qwen3.5-9B-Q4_K_M.gguf` |
+| `MODEL_NAME` | name shown in the UI | `Qwen3.5 9B` |
+| `GPU_DEVICE` | llama.cpp Vulkan device (GPU mode only) | `Vulkan0` |
+| `CPU_THREADS` | llama.cpp threads (CPU mode only) | `4` |
+| `COMPOSE_FILE` | set to `docker-compose.yml:docker-compose.cpu.yml` for CPU mode | unset (GPU) |
+| `WEB_BIND_ADDRESS`, `WEB_PORT` | web UI address and port | `127.0.0.1`, `18081` |
+| `MODEL_BIND_ADDRESS`, `MODEL_PORT` | direct model API address and port | `127.0.0.1`, `18080` |
+| `ALLOWED_HOSTS` | accepted `Host` headers (`*` or a comma-separated list) | `*` |
+
+### With a Vulkan GPU
+
+```bash
+python3 scripts/download_model.py 9b      # or 2b / 0.8b; then set MODEL_FILE and MODEL_NAME in .env
+docker compose build
+docker compose up -d
 docker compose ps
+```
+
+The host must expose `/dev/dri`. If the model container cannot find its device, read `docker compose logs model` for the list of Vulkan devices and set `GPU_DEVICE` accordingly (for example `Vulkan1`).
+
+### CPU only
+
+```bash
+python3 scripts/download_model.py 2b      # 2B or 0.8B are recommended; 9B works but is slow
+```
+
+Set these variables in `.env`:
+
+```dotenv
+MODEL_FILE=Qwen3.5-2B-Q4_K_M.gguf
+MODEL_NAME="Qwen3.5 2B"
+COMPOSE_FILE=docker-compose.yml:docker-compose.cpu.yml
+CPU_THREADS=8
+```
+
+Then use the same commands as in GPU mode; `COMPOSE_FILE` makes every `docker compose` command pick up the override:
+
+```bash
+docker compose build
+docker compose up -d
+docker compose ps
+```
+
+Without `COMPOSE_FILE`, pass both files explicitly each time: `docker compose -f docker-compose.yml -f docker-compose.cpu.yml up -d --build`. Check the effective configuration with `docker compose config`: in CPU mode the `model` service has no `devices` entry and uses `--threads`.
+
+### Applying changes
+
+```bash
+docker compose build web && docker compose up -d web            # application code changed
+docker compose up -d --force-recreate model model-api web      # model, .env or Compose settings changed
+docker compose down                                             # stop and remove containers (data/, workspace/, models/ stay)
 ```
 
 Wait until the model has loaded:
@@ -97,6 +153,8 @@ English is the default language. The top-right controls switch between English a
 
 The **Internals** tab is an interactive 12-stage walkthrough of a complete request: browser submission, durable queue and context assembly, llama.cpp formatting, model token prediction, tool-call parsing, firewall and approval modules, Python tool execution, result inspection, the next model step, and persistence in SQLite/Logs. Click the highlighted stage to pass its example object to the next stage and inspect the corresponding code. The **Logs** tab shows per-chat queue timing, model token usage and latency, tool duration/result size, approvals, policy decisions, errors and raw event JSON.
 
+A chat opens with its 20 newest requests; **Load earlier messages** in Chat and Logs fetches older ones (the API accepts `GET /api/sessions/<id>?limit=<1-100>&before=<job-id>`). The Jobs counter in Logs shows `20+` while older requests remain unloaded.
+
 Views have stable URLs: `/chat/<chat-id>`, `/workshop/<profile-id>`, `/logs/<chat-id>` and `/internals`. They can be bookmarked, reloaded and navigated with the browser Back/Forward buttons. Opening `/` restores the last available chat.
 
 ## Agent profiles
@@ -119,7 +177,7 @@ Profiles and chats can be deleted in the UI. A profile cannot be deleted while c
 Workshop configures independent runtime modules around every tool call:
 
 - **Approvals** pauses every mutating or external action. The pending call and continuation are stored in SQLite and survive a web-container restart. Every action can be approved once or permanently for the exact operation and full argument object; HTTP additionally supports a permanent exact-domain rule. A `run_script` rule includes the script SHA256, and its approval card shows the content being approved. Changed script content no longer matches the approval. Permanent approval never bypasses firewall policies, and every rule can be revoked in Workshop.
-- **Firewall** enforces per-job tool/HTTP/script limits, an exact or `*.example.com` HTTP allowlist, optional private/special-use network blocking, secret blocking/redaction and prompt-injection warnings for file/search results. HTTP hostnames are resolved through DNS-over-HTTPS using `1.1.1.1`, with `8.8.8.8` as fallback, so intercepted host DNS is not trusted. An empty HTTP allowlist denies all HTTP calls.
+- **Firewall** enforces per-job tool/HTTP/script limits, an exact or `*.example.com` HTTP allowlist, secret blocking/redaction and prompt-injection warnings for file/search results. HTTP hostnames are resolved through DNS-over-HTTPS using `1.1.1.1`, with `8.8.8.8` as fallback, so intercepted host DNS is not trusted. An empty HTTP allowlist denies all HTTP calls.
 - **Analytics** records queue delay, model tokens/latency/finish reason, tool duration/result size, approvals, policy events, errors and completion time for the Logs view.
 
 Secret detection is regex-based. The original user message remains visible in the UI and job storage, but matching fragments are replaced with `********` in every context assembled for the model. A matching secret in tool-call arguments blocks the call and is masked before response/event persistence or later model context; matching fragments in tool results become `[REDACTED BY FIREWALL]`. Unrecognized secret formats and ordinary assistant text are not scanned. Prompt-injection detection is also a regex heuristic: it currently checks mostly English instruction-like phrases only in `read_file` and `search_text` results. A match adds a warning for the model and a `policy_alert` event, but does not block the result or guarantee that the model will ignore it.
@@ -152,7 +210,7 @@ A request for `../project.txt` will be rejected.
 
 Available operations are `list_files`, `read_file`, `search_text`, `file_info`, `tree`, `sha256`, `write_file`, `append_file`, `replace_text`, `make_directory`, `copy_path`, `move_path`, `delete_path`, `chmod`, `http_request`, `curl` and `run_script`.
 
-`http_request` uses Python's standard-library HTTP client. `curl` executes the real `/usr/bin/curl` binary with separately passed URL, method and body; arbitrary curl flags and shell syntax are intentionally not accepted. Both operations share the same domain allowlist, public-address validation, request limits and approval rules. Curl output is bounded and returned directly to the model, including its exit code and TLS/network errors.
+`http_request` uses Python's standard-library HTTP client. `curl` executes the real `/usr/bin/curl` binary with separately passed URL, method and body; arbitrary curl flags and shell syntax are intentionally not accepted. Both operations share one argument validator (plain ASCII URLs without credentials, backslashes or percent-encoded host names, so urllib and curl cannot disagree about the target), the same domain allowlist, public-address validation, request limits and approval rules. Curl output is bounded and returned directly to the model, including its exit code and TLS/network errors.
 
 `run_script` executes `.sh` files through Bash. Other files must first be made executable with `chmod`. Script arguments are parsed as arguments, not shell syntax. Combined stdout/stderr is returned to the model. Scripts are limited to 1 MiB, output to 12,000 bytes and execution to 20 seconds. Service environment variables are not inherited by the child process.
 
@@ -242,7 +300,7 @@ docker compose ps
 
 ## Tests and checks
 
-Run focused tests individually:
+Run focused tests individually (`tests/test_hardening.py` covers URL validation, curl, pagination, the model proxy, DoH cache and fake-model worker scenarios without a real model):
 
 ```bash
 PYTHONPATH=app python3 -m unittest tests.test_agent.ToolsTest.test_workspace_boundary
@@ -258,6 +316,8 @@ python3 scripts/check_web.py history
 python3 scripts/check_web.py tools
 python3 scripts/check_web.py queue
 python3 scripts/check_web.py cancel
+python3 scripts/check_web.py http
+python3 scripts/check_web.py resume   # after restarting the web container, once `history` has run
 ```
 
 Validate all operations inside the running web container:
@@ -287,7 +347,7 @@ It exercises localization, themes, stable routes, real tool calls, approvals, Lo
 
 ## Model configuration
 
-The downloader retrieves a pinned revision of the selected model and verifies its SHA256 hash. llama.cpp runs with one generation slot, an 8,192-token context, four CPU threads and all model layers on the selected Vulkan device.
+The downloader retrieves a pinned revision of the selected model and verifies its SHA256 hash. llama.cpp runs with one generation slot, an 8,192-token context, four CPU threads and all model layers on the selected Vulkan device (the CPU override drops the device and layer offload and uses `CPU_THREADS`).
 
 The 9B Q4_K_M file is about 5.7 GB, 2B is about 1.3 GB, and 0.8B is about 0.5 GB. Actual VRAM use and performance depend on hardware, context size and prompt length.
 

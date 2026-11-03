@@ -33,6 +33,15 @@ class PublicConfigurationTest(unittest.TestCase):
         self.assertIn('harness.model_proxy', compose)
         self.assertIn('noexec,nosuid,nodev', compose)
         self.assertIn('slim-trixie@sha256:', dockerfile)
+        self.assertIn('AS proxy', dockerfile)
+        self.assertIn('target: proxy', compose)
+        self.assertRegex(dockerfile, r'curl=\d[\w.+~-]*\s+libcurl4t64=\d[\w.+~-]*')
+
+    def test_cpu_override_removes_gpu_devices(self):
+        override = (ROOT / 'docker-compose.cpu.yml').read_text(encoding='utf-8')
+        self.assertIn('devices: !reset []', override)
+        self.assertNotIn('--device', override)
+        self.assertIn('llama.cpp@sha256:', override)
 
     def test_web_uses_public_dns_instead_of_host_fake_ip_dns(self):
         compose = (ROOT / 'docker-compose.yml').read_text(encoding='utf-8')

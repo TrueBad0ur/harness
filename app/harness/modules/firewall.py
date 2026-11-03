@@ -4,8 +4,6 @@ import copy
 import re
 import urllib.parse
 
-from ..resolver import global_addresses
-
 
 KEY_SECRET_PATTERN = re.compile(
     r'(?i)\b(api[_ -]?key|access[_ -]?token|password|secret)(\s*(?:[:=]|\bis\b)\s*["\']?)([^\s"\']{8,})')
@@ -31,17 +29,19 @@ INJECTION_PATTERNS = [
 
 class FirewallModule:
     name = 'firewall'
-    keys = {'enabled', 'http_allowlist', 'block_private_networks', 'redact_secrets',
-            'detect_prompt_injection', 'max_tool_calls', 'max_http_requests', 'max_script_runs'}
+    keys = frozenset({'enabled', 'http_allowlist', 'redact_secrets', 'detect_prompt_injection',
+                      'max_tool_calls', 'max_http_requests', 'max_script_runs'})
 
     def __init__(self, store, job, config):
         self.store, self.job, self.config = store, job, config
 
     @classmethod
     def validate(cls, value):
+        if isinstance(value, dict):  # profiles saved before the option was removed still carry it
+            value = {key: item for key, item in value.items() if key != 'block_private_networks'}
         if not isinstance(value, dict) or set(value) != cls.keys:
             raise ValueError('modules.firewall has invalid fields')
-        for key in ['enabled', 'block_private_networks', 'redact_secrets', 'detect_prompt_injection']:
+        for key in ['enabled', 'redact_secrets', 'detect_prompt_injection']:
             if type(value[key]) is not bool:
                 raise ValueError(f'modules.firewall.{key} must be boolean')
         allowlist = value['http_allowlist']
@@ -71,13 +71,6 @@ class FirewallModule:
             if host == rule:
                 return True
         return False
-
-    @staticmethod
-    def _addresses(host, port):
-        try:
-            return global_addresses(host)
-        except (OSError, ValueError) as exc:
-            raise ValueError(f'Cannot resolve HTTP host: {exc}') from exc
 
     @staticmethod
     def _has_secret(value):
@@ -120,17 +113,14 @@ class FirewallModule:
         return sanitized
 
     def before_tool(self, context):
-        events = self.store.events(self.job['id'])
-        starts = [event for event in events if event['kind'] == 'tool_start']
+        counts = self.store.tool_start_counts(self.job['id'])
         handler = context['handler']
-        limits = [('all tools', len(starts), self.config['max_tool_calls'])]
+        limits = [('all tools', sum(counts.values()), self.config['max_tool_calls'])]
         if handler in {'http_request', 'curl'}:
-            limits.append(('HTTP requests', sum(
-                e['data'].get('handler') in {'http_request', 'curl'} for e in starts),
+            limits.append(('HTTP requests', counts.get('http_request', 0) + counts.get('curl', 0),
                            self.config['max_http_requests']))
         if handler == 'run_script':
-            limits.append(('script runs', sum(e['data'].get('handler') == handler for e in starts),
-                           self.config['max_script_runs']))
+            limits.append(('script runs', counts.get('run_script', 0), self.config['max_script_runs']))
         for label, used, limit in limits:
             if used >= limit:
                 return self._deny(context, f'{label} limit reached ({limit})')
@@ -145,11 +135,6 @@ class FirewallModule:
                 return self._deny(context, 'invalid HTTP URL')
             if not self._matches_allowlist(url.hostname):
                 return self._deny(context, f'host is not allowlisted: {url.hostname}')
-            if self.config['block_private_networks']:
-                try:
-                    addresses = self._addresses(url.hostname, url.port or (443 if url.scheme == 'https' else 80))
-                except ValueError as exc:
-                    return self._deny(context, str(exc))
         return {'action': 'allow'}
 
     def after_tool(self, context, result):

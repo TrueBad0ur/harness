@@ -1,6 +1,8 @@
 """Profile validation, bounded context and a single durable job worker."""
+import http.client
 import json
 import re
+import subprocess
 import threading
 import time
 import urllib.error
@@ -95,6 +97,10 @@ class Cancelled(RuntimeError):
     pass
 
 
+TOOL_ERRORS = (ValueError, KeyError, TypeError, OSError, Cancelled,
+               subprocess.SubprocessError, http.client.HTTPException)
+
+
 class Worker:
     def __init__(self, store, workspace, endpoint):
         self.store, self.workspace, self.endpoint = store, workspace, endpoint
@@ -111,6 +117,15 @@ class Worker:
                 self.stopping.wait(0.25)
                 continue
             self.process(job)
+
+    def record_result(self, modules, jid, step, call, handler, result, seconds):
+        name = call['function']['name']
+        self.store.event(jid, 'tool_result', {'step': step, 'id': call['id'], 'name': name, 'result': result})
+        modules.notify('tool_finished', {
+            'step': step, 'call_id': call['id'], 'name': name, 'handler': handler,
+            'seconds': round(seconds, 3), 'result_bytes': len(str(result).encode('utf-8')),
+            'status': 'error' if str(result).startswith('ERROR:') else 'ok'})
+        return {'role': 'tool', 'tool_call_id': call['id'], 'content': result}
 
     def process(self, job):
         store, jid = self.store, job['id']
@@ -153,7 +168,7 @@ class Worker:
                     pending_delta = ''
                     last_update = 0
 
-                    def delta(text):
+                    def delta(text, step=step):
                         nonlocal pending_delta, last_update
                         pending_delta += text
                         now = time.monotonic()
@@ -164,7 +179,7 @@ class Worker:
                                 pending_delta = ''
                             last_update = now
 
-                    def model_metrics(metrics):
+                    def model_metrics(metrics, step=step):
                         modules.notify('model_metrics', dict(step=step, **metrics))
 
                     response = complete(self.endpoint, request, schemas, config, delta, model_metrics)
@@ -192,14 +207,12 @@ class Worker:
                     writes = bool(CATALOG.get(handler, {}).get('writes'))
                     try:
                         arguments = json.loads(fn['arguments'])
+                        if not isinstance(arguments, dict):
+                            raise TypeError('arguments must be a JSON object')
                     except (TypeError, json.JSONDecodeError) as exc:
-                        result = f'ERROR: Invalid tool arguments: {exc}'
                         store.event(jid, 'tool_start', dict(step=step, id=call['id'], **safe_fn, handler=handler))
-                        store.event(jid, 'tool_result', dict(step=step, id=call['id'], name=fn['name'], result=result))
-                        modules.notify('tool_finished', dict(
-                            step=step, call_id=call['id'], name=fn['name'], handler=handler,
-                            seconds=0, result_bytes=len(result.encode('utf-8')), status='error'))
-                        results.append({'role': 'tool', 'tool_call_id': call['id'], 'content': result})
+                        results.append(self.record_result(
+                            modules, jid, step, call, handler, f'ERROR: Invalid tool arguments: {exc}', 0))
                         continue
                     approval_rule = tools.approval_rule(fn['name'], arguments)
                     context = dict(job=job, step=step, call=call, name=fn['name'], handler=handler,
@@ -225,16 +238,11 @@ class Worker:
                             result = f'ERROR: {decision["reason"]}'
                         else:
                             result = tools.execute(fn['name'], context['arguments'])
-                    except (ValueError, KeyError, TypeError, OSError, Cancelled) as exc:
+                    except TOOL_ERRORS as exc:
                         result = f'ERROR: {exc}'
-                    result = modules.after_tool(context, result)
-                    store.event(jid, 'tool_result', dict(step=step, id=call['id'], name=fn['name'], result=result))
-                    modules.notify('tool_finished', dict(
-                        step=step, call_id=call['id'], name=fn['name'], handler=handler,
-                        seconds=round(time.monotonic() - tool_started, 3),
-                        result_bytes=len(str(result).encode('utf-8')),
-                        status='error' if str(result).startswith('ERROR:') else 'ok'))
-                    results.append({'role': 'tool', 'tool_call_id': call['id'], 'content': result})
+                    results.append(self.record_result(
+                        modules, jid, step, call, handler, modules.after_tool(context, result),
+                        time.monotonic() - tool_started))
                 messages.extend([safe_response, *results])
                 check_cancel()
                 step += 1

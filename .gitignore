@@ -2,7 +2,6 @@
 /runs/
 /data/
 /workspace/
-/STATE.md
 
 __pycache__/
 *.py[cod]

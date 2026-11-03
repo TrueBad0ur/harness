@@ -68,9 +68,10 @@ class PolicyTest(unittest.TestCase):
             with tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 request = self.tool(root, 'http_request')
-                result = request.execute('http_request', {
-                    'url': f'http://127.0.0.1:{server.server_port}/demo',
-                    'method': 'POST', 'body': 'payload'})
+                with patch('harness.agent.global_addresses', return_value=['127.0.0.1']):
+                    result = request.execute('http_request', {
+                        'url': f'http://127.0.0.1:{server.server_port}/demo',
+                        'method': 'POST', 'body': 'payload'})
                 self.assertIn('HTTP 201', result)
                 self.assertIn('received:payload', result)
                 definitions = [dict(name=name, handler=name, description=name,
@@ -197,7 +198,7 @@ class LocalizationAssetsTest(unittest.TestCase):
         script = (web / 'app.js').read_text(encoding='utf-8')
         self.assertIn('data-module-name="approvals"', html)
         self.assertIn('id="http-allowlist"', html)
-        self.assertIn('data-module-key="block_private_networks"', html)
+        self.assertNotIn('block_private_networks', html)
         self.assertIn('data-approval=', script)
         self.assertIn("api('approvals/'", script)
         self.assertIn("await selectSession(session.id, false, 'chat')", script)
