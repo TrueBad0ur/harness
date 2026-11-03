@@ -38,3 +38,16 @@ def public_addresses(host):
         except (OSError, ValueError, KeyError, json.JSONDecodeError) as exc:
             errors.append(str(exc))
     raise ValueError('Public DNS resolution failed: ' + '; '.join(errors))
+
+
+def global_addresses(host):
+    """Resolve a host and reject every address that is not globally routable."""
+    addresses = public_addresses(host)
+    rejected = []
+    for address in addresses:
+        parsed = ipaddress.ip_address(address)
+        if not parsed.is_global or parsed.is_multicast or parsed.is_reserved or parsed.is_unspecified:
+            rejected.append(address)
+    if rejected:
+        raise ValueError('DNS returned a non-global address: ' + ', '.join(rejected))
+    return addresses

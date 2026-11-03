@@ -13,7 +13,7 @@ def unpack(row):
     if row is None:
         raise KeyError('Record not found')
     result = dict(row)
-    for key in ['config', 'messages', 'data', 'runtime', 'arguments']:
+    for key in ['config', 'messages', 'data', 'runtime', 'arguments', 'rule', 'details']:
         if key in result and result[key] is not None:
             result[key] = json.loads(result[key])
     return result
@@ -50,6 +50,7 @@ class Store:
                 job_id INTEGER NOT NULL REFERENCES jobs(id), call_id TEXT NOT NULL,
                 step INTEGER NOT NULL, name TEXT NOT NULL, handler TEXT NOT NULL,
                 arguments TEXT NOT NULL, reason TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending',
+                rule TEXT NOT NULL DEFAULT '{}', details TEXT NOT NULL DEFAULT '{}',
                 created REAL NOT NULL, resolved REAL, UNIQUE(job_id, call_id));
             CREATE INDEX IF NOT EXISTS approvals_job ON approvals(job_id, id);
         ''')
@@ -64,6 +65,11 @@ class Store:
             event_columns = {row['name'] for row in self.db.execute('PRAGMA table_info(events)')}
             if 'created' not in event_columns:
                 self.db.execute('ALTER TABLE events ADD COLUMN created REAL')
+            approval_columns = {row['name'] for row in self.db.execute('PRAGMA table_info(approvals)')}
+            if 'rule' not in approval_columns:
+                self.db.execute("ALTER TABLE approvals ADD COLUMN rule TEXT NOT NULL DEFAULT '{}'")
+            if 'details' not in approval_columns:
+                self.db.execute("ALTER TABLE approvals ADD COLUMN details TEXT NOT NULL DEFAULT '{}'")
             if not self.db.execute('SELECT 1 FROM profiles').fetchone():
                 self.db.execute('INSERT INTO profiles VALUES (?,?)', ('default', json.dumps(default_config())))
             else:
@@ -265,17 +271,19 @@ class Store:
             if job['status'] != 'running':
                 raise ValueError('Only a running job can request approval')
             cursor = self.db.execute(
-                '''INSERT INTO approvals(job_id,call_id,step,name,handler,arguments,reason,created)
-                   VALUES (?,?,?,?,?,?,?,?)''',
+                '''INSERT INTO approvals(job_id,call_id,step,name,handler,arguments,reason,rule,details,created)
+                   VALUES (?,?,?,?,?,?,?,?,?,?)''',
                 (jid, request['call_id'], request['step'], request['name'], request['handler'],
-                 json.dumps(request['arguments'], ensure_ascii=False), request['reason'], time.time()))
+                 json.dumps(request['arguments'], ensure_ascii=False), request['reason'],
+                 json.dumps(request.get('rule', {}), ensure_ascii=False),
+                 json.dumps(request.get('details', {}), ensure_ascii=False), time.time()))
             approval_id = cursor.lastrowid
             self.db.execute("UPDATE jobs SET status='waiting_approval', runtime=? WHERE id=?", (payload, jid))
             self._event(jid, 'approval_requested', dict(id=approval_id, **request))
             return unpack(self.db.execute('SELECT * FROM approvals WHERE id=?', (approval_id,)).fetchone())
 
     def resolve_approval(self, approval_id, decision):
-        if decision not in {'approved', 'denied', 'always_allow_domain'}:
+        if decision not in {'approved', 'denied', 'always_allow_domain', 'always_allow_action'}:
             raise ValueError('Unknown approval decision')
         with self.lock, self.db:
             approval = unpack(self.db.execute('SELECT * FROM approvals WHERE id=?', (approval_id,)).fetchone())
@@ -286,23 +294,36 @@ class Store:
                 raise ValueError('Job is not waiting for approval')
             event = dict(id=approval_id, decision=decision, call_id=approval['call_id'])
             status = decision
-            if decision == 'always_allow_domain':
-                if approval['handler'] != 'http_request':
-                    raise ValueError('Permanent domain approval is only available for HTTP requests')
-                domain = http_domain(approval['arguments'].get('url', ''))
+            if decision in {'always_allow_domain', 'always_allow_action'}:
                 session = self.session(job['session_id'])
                 profile = unpack(self.db.execute(
                     'SELECT * FROM profiles WHERE id=?', (session['profile_id'],)).fetchone())
+            if decision == 'always_allow_domain':
+                if approval['handler'] not in {'http_request', 'curl'}:
+                    raise ValueError('Permanent domain approval is only available for HTTP requests')
+                domain = http_domain(approval['arguments'].get('url', ''))
                 for config in [profile['config'], job['config']]:
                     domains = config['modules']['approvals'].setdefault('always_allow_http_domains', [])
                     if domain not in domains:
                         domains.append(domain)
+                status = 'approved'
+                event.update(decision='approved', scope='domain', domain=domain)
+            elif decision == 'always_allow_action':
+                if not approval.get('rule'):
+                    raise ValueError('This approval cannot create a permanent action rule')
+                if approval['handler'] == 'run_script' and 'fingerprint' not in approval['rule']:
+                    raise ValueError('A script must exist and have a SHA256 before permanent approval')
+                for config in [profile['config'], job['config']]:
+                    actions = config['modules']['approvals'].setdefault('always_allow_actions', [])
+                    if approval['rule'] not in actions:
+                        actions.append(approval['rule'])
+                status = 'approved'
+                event.update(decision='approved', scope='action', rule=approval['rule'])
+            if decision in {'always_allow_domain', 'always_allow_action'}:
                 self.db.execute('UPDATE profiles SET config=? WHERE id=?',
                                 (json.dumps(profile['config'], ensure_ascii=False), profile['id']))
                 self.db.execute('UPDATE jobs SET config=? WHERE id=?',
                                 (json.dumps(job['config'], ensure_ascii=False), job['id']))
-                status = 'approved'
-                event.update(decision='approved', scope='domain', domain=domain)
             self.db.execute('UPDATE approvals SET status=?, resolved=? WHERE id=?',
                             (status, time.time(), approval_id))
             self.db.execute("UPDATE jobs SET status='queued' WHERE id=?", (job['id'],))

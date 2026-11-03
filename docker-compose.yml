@@ -1,6 +1,7 @@
 name: harness
 services:
   web:
+    image: harness-web
     build:
       context: ./app
       dockerfile: Dockerfile
@@ -11,6 +12,7 @@ services:
       MODEL_NAME: ${MODEL_NAME:-Qwen3.5 9B}
       WORKSPACE: /workspace
       DATA_DIR: /data
+      ALLOWED_HOSTS: ${ALLOWED_HOSTS:-*}
     dns:
       - 1.1.1.1
       - 8.8.8.8
@@ -28,7 +30,10 @@ services:
       - no-new-privileges:true
     pids_limit: 64
     tmpfs:
-      - /tmp:size=16m,mode=1777
+      - /tmp:size=16m,mode=1777,noexec,nosuid,nodev
+    networks:
+      - default
+      - model_internal
     mem_limit: 256m
     cpus: 1
     init: true
@@ -42,8 +47,6 @@ services:
     image: ghcr.io/ggml-org/llama.cpp@sha256:421137599beb2135a9e1d664fa8991a3f4f5f953440a9d7622c7a61b63185fe8
     devices:
       - /dev/dri:/dev/dri
-    ports:
-      - "${MODEL_BIND_ADDRESS:-127.0.0.1}:${MODEL_PORT:-18080}:8080"
     volumes:
       - type: bind
         source: ./models
@@ -72,7 +75,7 @@ services:
       - "4"
       - --jinja
       - --verbosity
-      - "4"
+      - "1"
     mem_limit: 8g
     cpus: 4
     read_only: true
@@ -82,4 +85,41 @@ services:
       - no-new-privileges:true
     pids_limit: 256
     tmpfs:
-      - /tmp:size=64m,mode=1777
+      - /tmp:size=64m,mode=1777,noexec,nosuid,nodev
+    networks:
+      - model_internal
+
+  model-api:
+    image: harness-web
+    command: ["python3", "-m", "harness.model_proxy"]
+    ports:
+      - "${MODEL_BIND_ADDRESS:-127.0.0.1}:${MODEL_PORT:-18080}:8080"
+    environment:
+      UPSTREAM_HOST: model
+      UPSTREAM_PORT: "8080"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 32
+    tmpfs:
+      - /tmp:size=4m,mode=1777,noexec,nosuid,nodev
+    mem_limit: 64m
+    cpus: 0.25
+    init: true
+    restart: unless-stopped
+    depends_on:
+      - model
+    networks:
+      - default
+      - model_internal
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8080/health', timeout=2)"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+
+networks:
+  model_internal:
+    internal: true

@@ -19,7 +19,7 @@ def default_module_config():
             'redact_secrets': True, 'detect_prompt_injection': True,
             'max_tool_calls': 20, 'max_http_requests': 3, 'max_script_runs': 2,
         },
-        'approvals': {'enabled': True, 'always_allow_http_domains': []},
+        'approvals': {'enabled': True, 'always_allow_http_domains': [], 'always_allow_actions': []},
         'analytics': {'enabled': True},
     }
 

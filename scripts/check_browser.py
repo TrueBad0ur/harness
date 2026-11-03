@@ -57,13 +57,13 @@ with sync_playwright() as p:
     expect(page).to_have_url(re.compile(r'/workshop/[^/]+$'))
     operation_values = page.locator('[data-tool-key="handler"]').first.locator('option').evaluate_all(
         '(options) => options.map(option => option.value)')
-    for operation in ['chmod', 'http_request', 'run_script', 'copy_path', 'sha256', 'tree']:
+    for operation in ['chmod', 'http_request', 'curl', 'run_script', 'copy_path', 'sha256', 'tree']:
         assert operation in operation_values, operation_values
     page.locator('#add-profile').click()
     page.locator('#profile-name').fill('UI · Note files')
     page.locator('#writable').uncheck()
-    while page.locator('[data-remove-approval-domain]').count():
-        page.locator('[data-remove-approval-domain]').first.click()
+    while page.locator('[data-remove-approval-domain], [data-remove-approval-action]').count():
+        page.locator('[data-remove-approval-domain], [data-remove-approval-action]').first.click()
     while page.locator('[data-remove-tool]').count():
         page.locator('[data-remove-tool]').first.click()
     page.locator('#add-tool').click()
@@ -109,12 +109,17 @@ with sync_playwright() as p:
     expect(page.locator('.approval-card.pending')).to_be_visible(timeout=60000)
     expect(page.locator('.approval-card.pending')).to_contain_text('save_file_ui')
     page.screenshot(path=str(OUT / 'web-approval.png'), full_page=True)
-    page.locator('.approval-card.pending [data-decision="approved"]').click()
+    page.locator('.approval-card.pending [data-decision="always_allow_action"]').click()
     expect(page.locator('.job-footer.complete').last).to_be_visible(timeout=60000)
     expect(page.locator('.tool-call summary').last).to_contain_text('save_file_ui')
+    approval_count = page.locator('.approval-card').count()
+    page.locator('#prompt').fill('Use save_file_ui exactly once to create approval-result.txt containing APPROVED_BY_UI. Then stop and answer done.')
+    page.locator('#send').click()
+    expect(page.locator('.job-footer.complete').last).to_be_visible(timeout=60000)
+    expect(page.locator('.approval-card')).to_have_count(approval_count)
     page.locator('#editor-tab').click()
     page.locator('#add-tool').click()
-    page.locator('[data-tool-key="handler"]').last.select_option('http_request')
+    page.locator('[data-tool-key="handler"]').last.select_option('curl')
     page.locator('[data-tool-key="name"]').last.fill('fetch_weather_ui')
     page.locator('[data-tool-key="description"]').last.fill('Fetch JSON weather data from the configured public API.')
     page.locator('#http-allowlist').fill('api.open-meteo.com')
@@ -136,8 +141,9 @@ with sync_playwright() as p:
     expect(page.locator('.tool-call summary').last).to_contain_text('fetch_weather_ui')
     expect(page.locator('.approval-card')).to_have_count(approval_count)
     page.locator('#editor-tab').click()
-    expect(page.locator('#approval-rules')).to_contain_text('http_request')
+    expect(page.locator('#approval-rules')).to_contain_text('http_request / curl')
     expect(page.locator('#approval-rules')).to_contain_text('domain = api.open-meteo.com')
+    expect(page.locator('#approval-rules')).to_contain_text('write_file')
     page.locator('#chat-tab').click()
     page.locator('#logs-tab').click()
     expect(page).to_have_url(re.compile(r'/logs/[^/]+$'))

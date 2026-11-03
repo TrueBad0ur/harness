@@ -19,7 +19,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-from .resolver import public_addresses
+from .resolver import global_addresses
 
 
 DEMO_TASK = (
@@ -50,7 +50,11 @@ class PublicDNSConnectionMixin:
 
     def _public_connection(self, address, timeout, source_address):
         errors = []
-        for resolved in public_addresses(address[0]):
+        try:
+            addresses = global_addresses(address[0])
+        except ValueError as exc:
+            raise OSError(str(exc)) from exc
+        for resolved in addresses:
             try:
                 return socket.create_connection((resolved, address[1]), timeout, source_address)
             except OSError as exc:
@@ -123,12 +127,16 @@ EXTRA_TOOLS = [
     (tool_schema('http_request', 'Make a curl-like HTTP or HTTPS request and return status, selected headers and body.',
                  {'url': {'type': 'string'}, 'method': {'type': 'string', 'description': 'GET, POST, PUT, PATCH, DELETE or HEAD'},
                   'body': {'type': 'string', 'description': 'UTF-8 request body; use an empty string when absent'}}), True),
+    (tool_schema('curl', 'Run the real curl binary for one validated HTTP or HTTPS request.',
+                 {'url': {'type': 'string'}, 'method': {'type': 'string', 'description': 'GET, POST, PUT, PATCH, DELETE or HEAD'},
+                  'body': {'type': 'string', 'description': 'UTF-8 request body; use an empty string when absent'}}), True),
     (tool_schema('run_script', 'Run a script file from this scope without a shell command string. Shell scripts run via bash.',
                  {'path': {'type': 'string'}, 'arguments': {'type': 'string', 'description': 'Shell-like argument string; operators are passed as plain arguments'}}), True),
 ]
 for schema, writes in EXTRA_TOOLS:
     fn = schema['function']
-    CATALOG[fn['name']] = {**fn, 'writes': writes, 'uses_scope': fn['name'] != 'http_request'}
+    CATALOG[fn['name']] = {**fn, 'writes': writes,
+                          'uses_scope': fn['name'] not in {'http_request', 'curl'}}
 
 
 def default_tools():
@@ -161,6 +169,29 @@ class Tools:
 
     def paths(self, definition, *relative_paths):
         return [self.path(relative, definition['scope']) for relative in relative_paths]
+
+    def approval_rule(self, name, arguments):
+        definition = self.definitions.get(name)
+        handler = definition['handler'] if definition else name
+        rule = {'handler': handler, 'arguments': arguments}
+        if definition and handler == 'run_script':
+            path = self.path(arguments.get('path', ''), definition['scope'])
+            if path.is_file():
+                if path.stat().st_size > 1024 * 1024:
+                    raise ValueError('Scripts are limited to 1 MiB')
+                with path.open('rb') as source:
+                    rule['fingerprint'] = {'sha256': hashlib.file_digest(source, 'sha256').hexdigest()}
+        return rule
+
+    def approval_details(self, name, rule):
+        if rule['handler'] != 'run_script' or 'fingerprint' not in rule:
+            return {}
+        definition = self.definitions[name]
+        path = self.path(rule['arguments']['path'], definition['scope'])
+        raw = path.read_bytes()[:4001]
+        truncated = len(raw) > 4000
+        content = raw[:4000].decode('utf-8', errors='replace')
+        return {'sha256': rule['fingerprint']['sha256'], 'content': content, 'truncated': truncated}
 
     @staticmethod
     def limited_text(path):
@@ -315,9 +346,42 @@ class Tools:
                 text = data.decode('utf-8', errors='replace')
                 suffix = '\n… response truncated' if truncated else ''
                 return f'HTTP {response.status}\nURL: {response.geturl()}\nContent-Type: {content_type}\n\n{text}{suffix}'
+        if handler == 'curl':
+            parsed = urllib.parse.urlsplit(args['url'])
+            if len(args['url']) > 4096:
+                raise ValueError('URL exceeds the 4096-character limit')
+            if parsed.scheme not in {'http', 'https'} or not parsed.hostname:
+                raise ValueError('URL must use http or https')
+            method = args['method'].upper()
+            if method not in {'GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD'}:
+                raise ValueError('Unsupported HTTP method')
+            body = args['body'].encode('utf-8')
+            if len(body) > 12000:
+                raise ValueError('Request body exceeds the 12000-byte limit')
+            port = parsed.port or (443 if parsed.scheme == 'https' else 80)
+            command = [
+                '/usr/bin/curl', '--disable', '--silent', '--show-error', '--include',
+                '--max-time', '15', '--connect-timeout', '10', '--max-redirs', '0',
+                '--max-filesize', '12000', '--limit-rate', '32K', '--noproxy', '*',
+                '--proto', '=http,https', '--request', method,
+            ]
+            for address in global_addresses(parsed.hostname):
+                command.extend(['--resolve', f'{parsed.hostname}:{port}:{address}'])
+            if body:
+                command.extend(['--data-binary', args['body']])
+            command.extend(['--url', args['url']])
+            process = subprocess.run(
+                command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                timeout=20, check=False,
+                env={'PATH': '/usr/local/bin:/usr/bin:/bin', 'LANG': 'C.UTF-8'})
+            output = process.stdout[:12000]
+            suffix = '\n… output truncated' if len(process.stdout) > 12000 else ''
+            return f'Curl exit code: {process.returncode}\n{output.decode("utf-8", errors="replace")}{suffix}'
         if handler == 'run_script':
             if not path.is_file():
                 raise ValueError('Script path must be a regular file')
+            if path.stat().st_size > 1024 * 1024:
+                raise ValueError('Scripts are limited to 1 MiB')
             arguments = shlex.split(args['arguments'])
             if len(arguments) > 32:
                 raise ValueError('At most 32 arguments are allowed')
@@ -326,7 +390,8 @@ class Tools:
                 raise ValueError('Non-shell script must be executable; use chmod first')
             process = subprocess.Popen(command, cwd=self.path('.', definition['scope']),
                                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                       start_new_session=True)
+                                       start_new_session=True,
+                                       env={'PATH': '/usr/local/bin:/usr/bin:/bin', 'LANG': 'C.UTF-8'})
             selector = selectors.DefaultSelector()
             selector.register(process.stdout, selectors.EVENT_READ)
             output = bytearray()

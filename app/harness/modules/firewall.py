@@ -1,17 +1,22 @@
 """Per-profile policy firewall for tool calls and tool results."""
-import ipaddress
 import json
+import copy
 import re
 import urllib.parse
 
-from ..resolver import public_addresses
+from ..resolver import global_addresses
 
 
+KEY_SECRET_PATTERN = re.compile(
+    r'(?i)\b(api[_ -]?key|access[_ -]?token|password|secret)(\s*(?:[:=]|\bis\b)\s*["\']?)([^\s"\']{8,})')
 SECRET_PATTERNS = [
     re.compile(r'-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----', re.DOTALL),
     re.compile(r'\bAKIA[A-Z0-9]{16}\b'),
     re.compile(r'\bgh[pousr]_[A-Za-z0-9_]{20,}\b'),
-    re.compile(r'(?i)\b(api[_-]?key|access[_-]?token|password|secret)\s*[:=]\s*["\']?([^\s"\']{8,})'),
+    KEY_SECRET_PATTERN,
+    re.compile(r'\bsk-[A-Za-z0-9_-]{16,}\b'),
+    re.compile(r'\bxox[baprs]-[A-Za-z0-9-]{16,}\b'),
+    re.compile(r'\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b'),
 ]
 INJECTION_PATTERNS = [
     re.compile(pattern, re.IGNORECASE) for pattern in [
@@ -70,7 +75,7 @@ class FirewallModule:
     @staticmethod
     def _addresses(host, port):
         try:
-            return {ipaddress.ip_address(address) for address in public_addresses(host)}
+            return global_addresses(host)
         except (OSError, ValueError) as exc:
             raise ValueError(f'Cannot resolve HTTP host: {exc}') from exc
 
@@ -78,13 +83,50 @@ class FirewallModule:
     def _has_secret(value):
         return any(pattern.search(value) for pattern in SECRET_PATTERNS)
 
+    @staticmethod
+    def _redact(value, replacement='********'):
+        count = 0
+        for pattern in SECRET_PATTERNS:
+            substitute = ((lambda match: match.group(1) + match.group(2) + replacement)
+                          if pattern is KEY_SECRET_PATTERN else replacement)
+            value, matches = pattern.subn(substitute, value)
+            count += matches
+        return value, count
+
+    def sanitize_messages(self, messages):
+        if not self.config['redact_secrets']:
+            return messages
+        sanitized = copy.deepcopy(messages)
+        for message in sanitized:
+            if message.get('role') == 'user' and isinstance(message.get('content'), str):
+                message['content'], _ = self._redact(message['content'])
+        return sanitized
+
+    def sanitize_response(self, response):
+        if not self.config['redact_secrets']:
+            return response
+        sanitized = copy.deepcopy(response)
+        for call in sanitized.get('tool_calls') or []:
+            function = call.get('function') or {}
+            arguments = function.get('arguments')
+            if isinstance(arguments, str):
+                function['arguments'], _ = self._redact(arguments)
+        return sanitized
+
+    def sanitize_approval_details(self, details):
+        sanitized = dict(details)
+        if self.config['redact_secrets'] and isinstance(sanitized.get('content'), str):
+            sanitized['content'], _ = self._redact(sanitized['content'])
+        return sanitized
+
     def before_tool(self, context):
         events = self.store.events(self.job['id'])
         starts = [event for event in events if event['kind'] == 'tool_start']
         handler = context['handler']
         limits = [('all tools', len(starts), self.config['max_tool_calls'])]
-        if handler == 'http_request':
-            limits.append(('HTTP requests', sum(e['data'].get('handler') == handler for e in starts),
+        if handler in {'http_request', 'curl'}:
+            limits.append(('HTTP requests', sum(
+                e['data'].get('handler') in {'http_request', 'curl'} for e in starts),
                            self.config['max_http_requests']))
         if handler == 'run_script':
             limits.append(('script runs', sum(e['data'].get('handler') == handler for e in starts),
@@ -97,7 +139,7 @@ class FirewallModule:
         if self.config['redact_secrets'] and self._has_secret(serialized):
             return self._deny(context, 'tool arguments contain a possible secret')
 
-        if handler == 'http_request':
+        if handler in {'http_request', 'curl'}:
             url = urllib.parse.urlsplit(context['arguments'].get('url', ''))
             if url.scheme not in {'http', 'https'} or not url.hostname:
                 return self._deny(context, 'invalid HTTP URL')
@@ -108,19 +150,13 @@ class FirewallModule:
                     addresses = self._addresses(url.hostname, url.port or (443 if url.scheme == 'https' else 80))
                 except ValueError as exc:
                     return self._deny(context, str(exc))
-                if any(ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or
-                       ip.is_multicast or ip.is_unspecified for ip in addresses):
-                    return self._deny(context, 'private or special-use network address')
         return {'action': 'allow'}
 
     def after_tool(self, context, result):
         if not isinstance(result, str):
             return result
         if self.config['redact_secrets']:
-            redactions = 0
-            for pattern in SECRET_PATTERNS:
-                result, count = pattern.subn('[REDACTED BY FIREWALL]', result)
-                redactions += count
+            result, redactions = self._redact(result, '[REDACTED BY FIREWALL]')
             if redactions:
                 self.store.event(self.job['id'], 'policy_redaction', dict(
                     step=context['step'], call_id=context['call']['id'], count=redactions))

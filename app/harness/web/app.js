@@ -54,7 +54,7 @@ const internalsCopy = {
     llama:'LLAMA.CPP', llamaText:'Model server. Formats prompts and parses tool syntax.',
     model:'QWEN MODEL', modelText:'Only receives tokens and predicts the next tokens.',
     modules:'MODULE PIPELINE', modulesText:'Firewall, approvals and analytics around calls.',
-    tools:'PYTHON TOOLS', toolsText:'Scoped files, scripts and HTTP through public DNS.',
+    tools:'PYTHON TOOLS', toolsText:'Run inside the long-lived web container; no per-job container.',
     storage:'SQLITE / LOGS', storageText:'Chats, jobs, continuations, approvals and events.',
     http:'HTTP / JSON', api:'OpenAI-style API', tokens:'prompt tokens ↔ generated tokens', branches:'HARNESS BRANCHES'
   },
@@ -70,16 +70,16 @@ const internalsCopy = {
     llama:'LLAMA.CPP', llamaText:'Сервер модели. Формирует промпт и разбирает синтаксис tools.',
     model:'МОДЕЛЬ QWEN', modelText:'Только получает токены и предсказывает следующие токены.',
     modules:'MODULE PIPELINE', modulesText:'Firewall, approvals и analytics вокруг вызовов.',
-    tools:'PYTHON TOOLS', toolsText:'Scoped files, scripts и HTTP через public DNS.',
+    tools:'PYTHON TOOLS', toolsText:'Работают в постоянном web-контейнере; отдельного контейнера на job нет.',
     storage:'SQLITE / LOGS', storageText:'Диалоги, jobs, continuations, approvals и events.',
     http:'HTTP / JSON', api:'OpenAI-style API', tokens:'токены промпта ↔ сгенерированные токены', branches:'ВЕТКИ HARNESS'
   }
 };
 const approvalCopy = {
   en: {waiting:'Waiting for approval', title:'Action requires approval', reason:'WHY IT PAUSED',
-       approve:'Approve once', alwaysDomain:'Always allow this domain', approved:'Approved', approvedDomain:'Domain always allowed', deny:'Deny', denied:'Denied', pending:'approval pending'},
+       approve:'Approve once', alwaysAction:'Always allow this exact action', alwaysDomain:'Always allow this domain', approved:'Approved', approvedAction:'Exact action always allowed', approvedDomain:'Domain always allowed', scriptPreview:'SCRIPT CONTENT AT APPROVAL', scriptHash:'SHA256', truncated:'preview truncated', deny:'Deny', denied:'Denied', pending:'approval pending'},
   ru: {waiting:'Ожидает подтверждения', title:'Действие требует подтверждения', reason:'ПОЧЕМУ ОСТАНОВЛЕНО',
-       approve:'Разрешить один раз', alwaysDomain:'Всегда разрешать этот домен', approved:'Разрешено', approvedDomain:'Домен разрешён всегда', deny:'Отклонить', denied:'Отклонено', pending:'ожидает подтверждения'}
+       approve:'Разрешить один раз', alwaysAction:'Всегда разрешать именно это действие', alwaysDomain:'Всегда разрешать этот домен', approved:'Разрешено', approvedAction:'Точное действие разрешено всегда', approvedDomain:'Домен разрешён всегда', scriptPreview:'СОДЕРЖИМОЕ СКРИПТА ПРИ ПОДТВЕРЖДЕНИИ', scriptHash:'SHA256', truncated:'предпросмотр обрезан', deny:'Отклонить', denied:'Отклонено', pending:'ожидает подтверждения'}
 };
 const moduleCopy = {
   en: {section:'04 / RUNTIME MODULES', title:'Approval, firewall and analytics',
@@ -155,21 +155,21 @@ const internalsSteps = [
   },
   {
     actor:{en:'FIREWALL MODULE',ru:'МОДУЛЬ FIREWALL'}, title:{en:'7. Policy runs before the tool',ru:'7. Policy до запуска tool'},
-    text:{en:'ModulePipeline runs removable modules in registry order. Firewall checks operation limits, secrets, HTTP allowlist and public addresses before anything executes. A rejection becomes policy_denied.',ru:'ModulePipeline запускает подключаемые модули в порядке registry. Firewall до выполнения проверяет лимиты, секреты, HTTP allowlist и публичные адреса. Отказ записывается как policy_denied.'},
-    payload:{en:'decision = { "action": "allow" }\n# or: ERROR Blocked by firewall',ru:'decision = { "action": "allow" }\n# или: ERROR Blocked by firewall'},
-    source:'modules/base.py / modules/firewall.py', code:"decision = modules.before_tool(context)\n# ModulePipeline → FirewallModule.before_tool\n# emits policy_denied / policy_alert"
+    text:{en:'ModulePipeline runs removable modules in registry order. Firewall masks recognized secrets in user messages before model context assembly, then checks tool arguments, limits, the HTTP allowlist and globally routable addresses before execution. Tool-argument secrets are starred in persisted events and later context.',ru:'ModulePipeline запускает подключаемые модули в порядке registry. Firewall скрывает найденные секреты user message до сборки model context, затем проверяет аргументы tool, лимиты, HTTP allowlist и глобально маршрутизируемые адреса до выполнения. Секреты tool arguments заменяются звёздочками в events и последующем context.'},
+    payload:{en:'decision = { "action": "allow" }\n# or: policy_denied + arguments = "********"',ru:'decision = { "action": "allow" }\n# или: policy_denied + arguments = "********"'},
+    source:'modules/base.py / modules/firewall.py', code:"safe_response = modules.sanitize_response(response)\ndecision = modules.before_tool(context)\n# rejects non-global HTTP addresses"
   },
   {
     actor:{en:'APPROVAL MODULE',ru:'МОДУЛЬ APPROVAL'}, title:{en:'8. Side effects may pause durably',ru:'8. Действие может остановиться'},
-    text:{en:'Reads continue immediately. Mutating or external calls pause unless an approval rule matches. SQLite stores approval_requested plus the continuation; Approve, Deny or Always allow can resume it after a restart.',ru:'Чтение продолжается сразу. Изменяющие и внешние вызовы останавливаются, если не совпало approval rule. SQLite хранит approval_requested и continuation; Разрешить, Отклонить или Всегда разрешать возобновляет job даже после рестарта.'},
-    payload:{en:'status = "waiting_approval"\napproval_requested { tool, arguments, reason }',ru:'status = "waiting_approval"\napproval_requested { tool, arguments, reason }'},
+    text:{en:'Reads continue immediately. Mutating or external calls pause unless an exact-action or HTTP-domain rule matches. Approve once, deny, or persist the exact handler plus arguments. Script rules also pin SHA256, and the approval card shows its content.',ru:'Чтение продолжается сразу. Изменяющие и внешние вызовы останавливаются, если не совпало правило точного действия или HTTP-домена. Можно разрешить один раз, отклонить или сохранить handler с точными аргументами. Для скрипта правило также фиксирует SHA256, а карточка показывает содержимое.'},
+    payload:{en:'status = "waiting_approval"\nrule = { handler, arguments, fingerprint? }',ru:'status = "waiting_approval"\nrule = { handler, arguments, fingerprint? }'},
     source:'modules/approvals.py / store.py', code:"store.pause_for_approval(jid, runtime, request)\n# later\nstore.resolve_approval(id, decision)\nstatus = 'queued'"
   },
   {
     actor:{en:'PYTHON TOOL',ru:'PYTHON TOOL'}, title:{en:'9. Python performs the action',ru:'9. Python выполняет действие'},
-    text:{en:'Only here does code touch the outside world. File tools enforce workspace scope. Scripts run with container permissions. HTTP resolves through public_addresses using DoH and preserves TLS SNI.',ru:'Только здесь код обращается к внешнему миру. File tools проверяют workspace scope. Скрипты работают с правами контейнера. HTTP использует public_addresses через DoH и сохраняет TLS SNI.'},
+    text:{en:'Only here does code touch the outside world. File tools enforce workspace scope. Scripts run inside the existing web container. HTTP can use Python’s client or the real curl binary; both use DoH-validated global addresses, preserve TLS SNI and apply the same firewall.',ru:'Только здесь код обращается к внешнему миру. File tools проверяют workspace scope. Скрипты запускаются внутри существующего web-контейнера. HTTP может использовать Python client или настоящий curl; оба работают с проверенными через DoH global-адресами, сохраняют TLS SNI и проходят одинаковый firewall.'},
     payload:{en:'HTTP 200\nURL: https://api.example.com/…\nContent-Type: application/json\n\n{…}',ru:'HTTP 200\nURL: https://api.example.com/…\nContent-Type: application/json\n\n{…}'},
-    source:'agent.py · Tools.execute() / resolver.py', code:"addresses = public_addresses(host)\nresult = tools.execute(name, arguments)\n# path scope, timeout and output limits apply"
+    source:'agent.py · Tools.execute() / resolver.py', code:"addresses = global_addresses(host)\n# curl: subprocess.run(['/usr/bin/curl', ...])\nresult = tools.execute(name, arguments)"
   },
   {
     actor:{en:'RESULT MODULES',ru:'МОДУЛИ RESULT'}, title:{en:'10. Result is inspected',ru:'10. Проверка результата'},
@@ -460,10 +460,12 @@ function renderChat() {
     const approvalText = approvalCopy[language];
     const approvals = [...summary.approvals.values()].map(approval => {
       const pending = approval.status === 'pending';
-      const state = pending ? approvalText.waiting : approval.status === 'approved' ? (approval.scope === 'domain' ? `${approvalText.approvedDomain}: ${approval.domain}` : approvalText.approved) : approvalText.denied;
-      const always = pending && approval.handler === 'http_request' ? `<button class="outline" data-approval="${approval.id}" data-decision="always_allow_domain" data-job="${job.id}">${h(approvalText.alwaysDomain)}</button>` : '';
-      const actions = pending ? `<div class="approval-actions"><button class="danger" data-approval="${approval.id}" data-decision="denied" data-job="${job.id}">${h(approvalText.deny)}</button>${always}<button class="primary" data-approval="${approval.id}" data-decision="approved" data-job="${job.id}">${h(approvalText.approve)}</button></div>` : '';
-      return `<section class="approval-card ${h(approval.status)}"><div class="approval-heading"><div><span>${h(approvalText.title)}</span><strong>${h(approval.name)} · ${h(approval.handler)}</strong></div><b>${h(state)}</b></div><div class="tool-caption">${h(t('arguments'))}</div><pre>${h(JSON.stringify(approval.arguments || {}, null, 2))}</pre><div class="tool-caption">${h(approvalText.reason)}</div><p>${h(approval.reason || '')}</p>${actions}</section>`;
+      const state = pending ? approvalText.waiting : approval.status === 'approved' ? (approval.scope === 'domain' ? `${approvalText.approvedDomain}: ${approval.domain}` : approval.scope === 'action' ? approvalText.approvedAction : approvalText.approved) : approvalText.denied;
+      const alwaysAction = pending && (approval.handler !== 'run_script' || approval.rule?.fingerprint?.sha256) ? `<button class="outline" data-approval="${approval.id}" data-decision="always_allow_action" data-job="${job.id}">${h(approvalText.alwaysAction)}</button>` : '';
+      const alwaysDomain = pending && ['http_request', 'curl'].includes(approval.handler) ? `<button class="outline" data-approval="${approval.id}" data-decision="always_allow_domain" data-job="${job.id}">${h(approvalText.alwaysDomain)}</button>` : '';
+      const actions = pending ? `<div class="approval-actions"><button class="danger" data-approval="${approval.id}" data-decision="denied" data-job="${job.id}">${h(approvalText.deny)}</button>${alwaysAction}${alwaysDomain}<button class="primary" data-approval="${approval.id}" data-decision="approved" data-job="${job.id}">${h(approvalText.approve)}</button></div>` : '';
+      const details = approval.details?.sha256 ? `<div class="tool-caption">${h(approvalText.scriptPreview)}</div><div class="approval-hash"><span>${h(approvalText.scriptHash)}</span><code>${h(approval.details.sha256)}</code></div><pre>${h(approval.details.content || '')}${approval.details.truncated ? `\n… ${h(approvalText.truncated)}` : ''}</pre>` : '';
+      return `<section class="approval-card ${h(approval.status)}"><div class="approval-heading"><div><span>${h(approvalText.title)}</span><strong>${h(approval.name)} · ${h(approval.handler)}</strong></div><b>${h(state)}</b></div><div class="tool-caption">${h(t('arguments'))}</div><pre>${h(JSON.stringify(approval.arguments || {}, null, 2))}</pre>${details}<div class="tool-caption">${h(approvalText.reason)}</div><p>${h(approval.reason || '')}</p>${actions}</section>`;
     }).join('');
     const config = job.config;
     const status = {complete: t('completed'), error: t('error'), cancelled: t('cancelled'), running: t('modelWorking'), queued: t('workerWaiting'), waiting_approval: approvalText.waiting}[job.status];
@@ -583,7 +585,10 @@ function renderApprovalRules() {
   if (!root || !draft) return;
   const copy = moduleCopy[language];
   const domains = draft.modules.approvals.always_allow_http_domains || [];
-  root.innerHTML = domains.map(domain => `<div class="approval-rule"><code>http_request</code><span>${h(copy.domainParameter)} = <strong>${h(domain)}</strong></span><button type="button" data-remove-approval-domain="${h(domain)}" aria-label="${h(copy.removeRule)}: ${h(domain)}">×</button></div>`).join('') || `<p>${h(copy.noApprovalRules)}</p>`;
+  const actions = draft.modules.approvals.always_allow_actions || [];
+  const domainRows = domains.map(domain => `<div class="approval-rule"><code>http_request / curl</code><span>${h(copy.domainParameter)} = <strong>${h(domain)}</strong></span><button type="button" data-remove-approval-domain="${h(domain)}" aria-label="${h(copy.removeRule)}: ${h(domain)}">×</button></div>`).join('');
+  const actionRows = actions.map((rule, index) => `<div class="approval-rule"><code>${h(rule.handler)}</code><span>${h(JSON.stringify(rule.arguments))}${rule.fingerprint?.sha256 ? ` · sha256=${h(rule.fingerprint.sha256.slice(0, 12))}…` : ''}</span><button type="button" data-remove-approval-action="${index}" aria-label="${h(copy.removeRule)}: ${h(rule.handler)}">×</button></div>`).join('');
+  root.innerHTML = domainRows + actionRows || `<p>${h(copy.noApprovalRules)}</p>`;
 }
 function renderTools() {
   $('#tools').innerHTML = draft.tools.map((tool, index) => `<div class="tool-config"><div class="tool-config-header"><label class="switch-label"><input type="checkbox" data-tool-index="${index}" data-tool-key="enabled" ${tool.enabled ? 'checked' : ''}><strong>${h(tool.name)}</strong></label><button data-remove-tool="${index}" aria-label="${h(t('removeTool'))} ${h(tool.name)}">${t('remove')}</button></div><div class="tool-config-grid"><label>${t('modelName')}<input value="${h(tool.name)}" data-tool-index="${index}" data-tool-key="name" maxlength="48" spellcheck="false"></label><label>${t('operation')}<select data-tool-index="${index}" data-tool-key="handler">${Object.entries(state.catalog).map(([name, value]) => `<option value="${h(name)}" ${name === tool.handler ? 'selected' : ''}>${h(name)}${value.writes ? ` · ${t('action')}` : ''}</option>`).join('')}</select></label></div><label>${t('description')}<input class="tool-description" value="${h(tool.description)}" data-tool-index="${index}" data-tool-key="description" maxlength="1000"></label><label>${t('scopeFolder')}<input value="${h(tool.scope)}" list="directories" data-tool-index="${index}" data-tool-key="scope" spellcheck="false" ${state.catalog[tool.handler].uses_scope ? '' : 'disabled'}></label><details class="schema"><summary>${t('schema')}</summary><pre id="schema-${index}">${h(JSON.stringify(state.catalog[tool.handler].parameters, null, 2))}</pre></details></div>`).join('') || `<p class="hint">${h(t('noTools'))}</p>`;
@@ -662,6 +667,11 @@ $('#feed').onclick = async event => {
         if (!domains.includes(resolution.domain)) domains.push(resolution.domain);
         renderEditor();
       }
+      if (resolution.rule && draftId === session.profile_id) {
+        const actions = draft.modules.approvals.always_allow_actions;
+        if (!actions.some(rule => JSON.stringify(rule) === JSON.stringify(resolution.rule))) actions.push(resolution.rule);
+        renderEditor();
+      }
       await selectSession(session.id, false, 'chat');
     } catch (error) { notify(error.message, true); }
     renderChat();
@@ -712,10 +722,14 @@ $('#tools').onclick = event => {
   if (button) { draft.tools.splice(Number(button.dataset.removeTool), 1); renderTools(); markDirty(); }
 };
 $('#approval-rules').onclick = event => {
-  const button = event.target.closest('[data-remove-approval-domain]');
+  const button = event.target.closest('[data-remove-approval-domain], [data-remove-approval-action]');
   if (!button) return;
-  draft.modules.approvals.always_allow_http_domains = draft.modules.approvals.always_allow_http_domains.filter(
-    domain => domain !== button.dataset.removeApprovalDomain);
+  if (button.dataset.removeApprovalDomain) {
+    draft.modules.approvals.always_allow_http_domains = draft.modules.approvals.always_allow_http_domains.filter(
+      domain => domain !== button.dataset.removeApprovalDomain);
+  } else {
+    draft.modules.approvals.always_allow_actions.splice(Number(button.dataset.removeApprovalAction), 1);
+  }
   renderApprovalRules();
   markDirty();
 };

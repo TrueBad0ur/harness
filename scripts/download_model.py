@@ -33,8 +33,14 @@ def main():
         print(f'Downloading {filename}', flush=True)
         urllib.request.urlretrieve(
             f'https://huggingface.co/{repo}/resolve/{revision}/{filename}', temporary)
+        with temporary.open('rb') as source:
+            actual = hashlib.file_digest(source, 'sha256').hexdigest()
+        if actual != expected:
+            temporary.unlink(missing_ok=True)
+            raise SystemExit(f'SHA256 mismatch: {temporary}; partial download removed, retry')
         temporary.replace(target)
-    actual = hashlib.file_digest(target.open('rb'), 'sha256').hexdigest()
+    with target.open('rb') as source:
+        actual = hashlib.file_digest(source, 'sha256').hexdigest()
     if actual != expected:
         raise SystemExit(f'SHA256 mismatch: {target}; remove it and retry')
     print(f'{actual}  {target}', flush=True)

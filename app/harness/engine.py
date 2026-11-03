@@ -138,12 +138,14 @@ class Worker:
                 check_cancel()
                 if resume:
                     response = resume['response']
+                    safe_response = response
                     results = resume['results']
                     call_start = resume['call_index']
                     resume = None
                 else:
+                    model_messages = modules.sanitize_messages(messages)
                     request, count, dropped = fit_context(
-                        [{'role': 'system', 'content': config['system']}, *messages],
+                        [{'role': 'system', 'content': config['system']}, *model_messages],
                         config['context_tokens'], config['max_tokens'],
                         lambda m: token_count(self.endpoint, m, schemas))
                     store.event(jid, 'context', dict(step=step, tokens=count,
@@ -166,22 +168,25 @@ class Worker:
                         modules.notify('model_metrics', dict(step=step, **metrics))
 
                     response = complete(self.endpoint, request, schemas, config, delta, model_metrics)
+                    safe_response = modules.sanitize_response(response)
                     if pending_delta:
                         store.event(jid, 'delta', dict(step=step, content=pending_delta))
                     check_cancel()
-                    store.event(jid, 'assistant', dict(step=step, message=response))
+                    store.event(jid, 'assistant', dict(step=step, message=safe_response))
                     results, call_start = [], 0
                 calls = response.get('tool_calls') or []
+                safe_calls = safe_response.get('tool_calls') or []
                 if not calls:
                     if not (response.get('content') or '').strip():
                         raise RuntimeError('The model returned an empty response')
-                    messages.append(response)
+                    messages.append(safe_response)
                     seconds = previous_seconds + time.monotonic() - started
                     store.finish(jid, 'complete', messages, seconds=round(seconds, 3), steps=step)
                     return
                 for index in range(call_start, len(calls)):
                     call = calls[index]
                     fn = call['function']
+                    safe_fn = safe_calls[index]['function']
                     definition = tools.definitions.get(fn['name'])
                     handler = definition['handler'] if definition else fn['name']
                     writes = bool(CATALOG.get(handler, {}).get('writes'))
@@ -189,25 +194,29 @@ class Worker:
                         arguments = json.loads(fn['arguments'])
                     except (TypeError, json.JSONDecodeError) as exc:
                         result = f'ERROR: Invalid tool arguments: {exc}'
-                        store.event(jid, 'tool_start', dict(step=step, id=call['id'], **fn, handler=handler))
+                        store.event(jid, 'tool_start', dict(step=step, id=call['id'], **safe_fn, handler=handler))
                         store.event(jid, 'tool_result', dict(step=step, id=call['id'], name=fn['name'], result=result))
                         modules.notify('tool_finished', dict(
                             step=step, call_id=call['id'], name=fn['name'], handler=handler,
                             seconds=0, result_bytes=len(result.encode('utf-8')), status='error'))
                         results.append({'role': 'tool', 'tool_call_id': call['id'], 'content': result})
                         continue
+                    approval_rule = tools.approval_rule(fn['name'], arguments)
                     context = dict(job=job, step=step, call=call, name=fn['name'], handler=handler,
-                                   arguments=arguments, writes=writes)
+                                   arguments=arguments, writes=writes, approval_rule=approval_rule)
                     decision = modules.before_tool(context)
                     if decision['action'] == 'pause':
                         seconds = previous_seconds + time.monotonic() - started
-                        runtime = dict(messages=messages, step=step, response=response,
+                        runtime = dict(messages=messages, step=step, response=safe_response,
                                        call_index=index, results=results, seconds=seconds)
+                        details = modules.sanitize_approval_details(
+                            tools.approval_details(fn['name'], approval_rule))
                         store.pause_for_approval(jid, runtime, dict(
                             call_id=call['id'], step=step, name=fn['name'], handler=handler,
-                            arguments=context['arguments'], reason=decision['reason']))
+                            arguments=context['arguments'], rule=approval_rule,
+                            details=details, reason=decision['reason']))
                         return
-                    store.event(jid, 'tool_start', dict(step=step, id=call['id'], **fn,
+                    store.event(jid, 'tool_start', dict(step=step, id=call['id'], **safe_fn,
                                                        handler=handler, approval_id=decision.get('approval_id')))
                     tool_started = time.monotonic()
                     try:
@@ -226,7 +235,7 @@ class Worker:
                         result_bytes=len(str(result).encode('utf-8')),
                         status='error' if str(result).startswith('ERROR:') else 'ok'))
                     results.append({'role': 'tool', 'tool_call_id': call['id'], 'content': result})
-                messages.extend([response, *results])
+                messages.extend([safe_response, *results])
                 check_cancel()
                 step += 1
             raise RuntimeError(f'Model call limit reached: {config["max_steps"]}')

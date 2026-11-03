@@ -18,6 +18,24 @@ WORKSPACE = Path(os.environ.get('WORKSPACE', ROOT / 'workspace')).resolve()
 DATA = Path(os.environ.get('DATA_DIR', ROOT / 'data'))
 ENDPOINT = os.environ.get('MODEL_ENDPOINT', 'http://127.0.0.1:18080/v1')
 MODEL_NAME = os.environ.get('MODEL_NAME', 'Local model')
+ALLOWED_HOSTS = {host.strip().lower() for host in
+                 os.environ.get('ALLOWED_HOSTS', '*').split(',') if host.strip()}
+
+
+def request_policy(host, origin=None, allowed_hosts=None):
+    allowed = ALLOWED_HOSTS if allowed_hosts is None else allowed_hosts
+    try:
+        parsed_host = urlsplit('//' + (host or ''))
+        hostname = (parsed_host.hostname or '').lower().rstrip('.')
+        if not hostname or ('*' not in allowed and hostname not in allowed):
+            return 421, 'The requested host is not configured for this service'
+        if origin:
+            parsed_origin = urlsplit(origin)
+            if parsed_origin.scheme not in {'http', 'https'} or parsed_origin.netloc.lower() != host.lower():
+                return 403, 'The request must originate from this site'
+    except ValueError:
+        return 421, 'Invalid request host'
+    return None
 
 
 class BoundedThreadingHTTPServer(ThreadingHTTPServer):
@@ -26,6 +44,7 @@ class BoundedThreadingHTTPServer(ThreadingHTTPServer):
 
     def __init__(self, address, handler):
         self.request_slots = threading.BoundedSemaphore(64)
+        self.stream_slots = threading.BoundedSemaphore(16)
         super().__init__(address, handler)
 
     def process_request(self, request, client_address):
@@ -45,6 +64,19 @@ class BoundedThreadingHTTPServer(ThreadingHTTPServer):
 
 
 class Handler(BaseHTTPRequestHandler):
+    def setup(self):
+        super().setup()
+        self.connection.settimeout(15)
+
+    def enforce_request_policy(self, include_origin=False):
+        rejected = request_policy(self.headers.get('Host'),
+                                  self.headers.get('Origin') if include_origin else None)
+        if rejected:
+            status, message = rejected
+            self.send_json({'error': message}, status)
+            return False
+        return True
+
     def send_json(self, data, status=200):
         self.send_bytes(json.dumps(data, ensure_ascii=False).encode(), 'application/json; charset=utf-8', status)
 
@@ -67,6 +99,8 @@ class Handler(BaseHTTPRequestHandler):
         return self.server.store
 
     def do_GET(self):
+        if not self.enforce_request_policy():
+            return
         parts = urlsplit(self.path).path.strip('/').split('/')
         try:
             static = {'': ('index.html', 'text/html'), 'app.js': ('app.js', 'text/javascript'),
@@ -102,10 +136,21 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json({'error': 'Not found'}, 404)
         except KeyError:
             self.send_json({'error': 'Not found'}, 404)
-        except (ValueError, OSError) as exc:
+        except ValueError as exc:
             self.send_json({'error': str(exc)}, 400)
+        except (OSError, TypeError) as exc:
+            self.log_error('GET failed: %s', exc)
+            self.send_json({'error': 'The request could not be completed'}, 500)
 
     def stream(self, jid):
+        if not self.server.stream_slots.acquire(blocking=False):
+            return self.send_json({'error': 'Too many event streams'}, 503)
+        try:
+            return self._stream(jid)
+        finally:
+            self.server.stream_slots.release()
+
+    def _stream(self, jid):
         self.store.job(jid)
         after = int(self.headers.get('Last-Event-ID', '0'))
         if after < 0:
@@ -142,13 +187,15 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         try:
-            origin = self.headers.get('Origin')
-            if origin and urlsplit(origin).netloc != self.headers.get('Host'):
-                return self.send_json({'error': 'The request must originate from this site'}, 403)
+            if not self.enforce_request_policy(include_origin=True):
+                return
             length = int(self.headers.get('Content-Length', '0'))
             if not 0 < length <= 128000:
                 raise ValueError('Invalid request size')
-            body = json.loads(self.rfile.read(length))
+            raw = self.rfile.read(length)
+            if len(raw) != length:
+                raise ValueError('Incomplete request body')
+            body = json.loads(raw)
             if not isinstance(body, dict):
                 raise ValueError('Expected a JSON object')
             parts = urlsplit(self.path).path.strip('/').split('/')
@@ -168,13 +215,17 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json({'error': 'Not found'}, 404)
         except KeyError as exc:
             self.send_json({'error': f'Missing field or record: {exc}'}, 400)
-        except (ValueError, TypeError, OSError) as exc:
+        except ValueError as exc:
             self.send_json({'error': str(exc)}, 400)
+        except TypeError:
+            self.send_json({'error': 'Invalid request data'}, 400)
+        except OSError as exc:
+            self.log_error('POST failed: %s', exc)
+            self.send_json({'error': 'The request could not be completed'}, 500)
 
     def do_DELETE(self):
-        origin = self.headers.get('Origin')
-        if origin and urlsplit(origin).netloc != self.headers.get('Host'):
-            return self.send_json({'error': 'The request must originate from this site'}, 403)
+        if not self.enforce_request_policy(include_origin=True):
+            return
         parts = urlsplit(self.path).path.strip('/').split('/')
         try:
             if len(parts) == 3 and parts[:2] == ['api', 'sessions']:
@@ -188,6 +239,11 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json({'error': 'Not found'}, 404)
         except ValueError as exc:
             self.send_json({'error': str(exc)}, 409)
+        except TypeError:
+            self.send_json({'error': 'Invalid request data'}, 400)
+        except OSError as exc:
+            self.log_error('DELETE failed: %s', exc)
+            self.send_json({'error': 'The request could not be completed'}, 500)
 
 
 if __name__ == '__main__':

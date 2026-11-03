@@ -616,6 +616,18 @@ progress::-moz-progress-bar{
   color:var(--muted);
   font-size:11px
 }
+.approval-hash{
+  display:flex;
+  gap:8px;
+  margin:7px 0 0;
+  color:var(--muted);
+  font:9px/1.4 ui-monospace,monospace
+}
+.approval-hash code{
+  min-width:0;
+  overflow-wrap:anywhere;
+  color:var(--accent)
+}
 .approval-actions{
   display:flex;
   flex-wrap:wrap;

@@ -17,8 +17,10 @@ for name in project.txt deployment.txt; do
     scp "${ssh_args[@]}" "examples/workspace/$name" "$remote:$remote_dir/workspace/$name"
   fi
 done
+checksum_file=$(mktemp)
+trap 'rm -f -- "$checksum_file"' EXIT
 find app tests examples scripts -type f -not -path '*/__pycache__/*' -print0 |
   sort -z |
-  xargs -0 sha256sum > /tmp/harness-source.sha256
-sha256sum docker-compose.yml .env.example .gitignore LICENSE README.md README.ru.md SECURITY.md >> /tmp/harness-source.sha256
-ssh "${ssh_args[@]}" "$remote" "cd '$remote_dir' && sha256sum -c -" < /tmp/harness-source.sha256
+  xargs -0 sha256sum > "$checksum_file"
+sha256sum docker-compose.yml .env.example .gitignore LICENSE README.md README.ru.md SECURITY.md >> "$checksum_file"
+ssh "${ssh_args[@]}" "$remote" "cd '$remote_dir' && sha256sum -c -" < "$checksum_file"

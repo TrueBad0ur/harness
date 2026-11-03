@@ -154,7 +154,7 @@ class LocalizationAssetsTest(unittest.TestCase):
         self.assertIn('approval_requested', script)
         self.assertIn('policy_denied', script)
         self.assertIn('model_metrics', script)
-        self.assertIn('public_addresses', script)
+        self.assertIn('global_addresses', script)
         self.assertIn('ModulePipeline', script)
         self.assertIn('SQLITE / LOGS', script)
         self.assertIn('.internals-system-map', style)
@@ -202,6 +202,10 @@ class LocalizationAssetsTest(unittest.TestCase):
         self.assertIn("api('approvals/'", script)
         self.assertIn("await selectSession(session.id, false, 'chat')", script)
         self.assertIn('data-decision="always_allow_domain"', script)
+        self.assertIn('data-decision="always_allow_action"', script)
+        self.assertIn('always_allow_actions', script)
+        self.assertIn('approval.details', script)
+        self.assertIn("['http_request', 'curl'].includes(approval.handler)", script)
         self.assertIn('id="approval-rules"', html)
         self.assertNotIn('data-module-key="always_allow_http_domains"', html)
         self.assertIn('function renderApprovalRules()', script)
@@ -245,6 +249,109 @@ class StoreTest(unittest.TestCase):
             })
             self.assertEqual(decision['action'], 'allow')
             self.assertEqual(decision['approval_domain'], 'api.open-meteo.com')
+            store.db.close()
+
+    def test_exact_side_effect_can_be_approved_for_future_jobs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            store = Store(root / 'db')
+            profile = store.profiles()[0]
+            session = store.create_session('agent', profile['id'])
+            job = store.submit(session['id'], 'run checked script')
+            store.claim()
+            rule = {
+                'handler': 'run_script',
+                'arguments': {'path': 'checked.sh', 'arguments': '--dry-run'},
+                'fingerprint': {'sha256': 'a' * 64},
+            }
+            store.pause_for_approval(job['id'], {
+                'messages': [], 'step': 1, 'response': {}, 'call_index': 0,
+                'results': [], 'seconds': 0,
+            }, {
+                'call_id': 'call-script', 'step': 1, 'name': 'run_checked',
+                'handler': 'run_script', 'arguments': rule['arguments'],
+                'rule': rule, 'details': {'sha256': 'a' * 64, 'content': '#!/bin/sh\necho ok\n'},
+                'reason': 'Side effect',
+            })
+            approval = store.approvals(job['id'])[0]
+            resolved = store.resolve_approval(approval['id'], 'always_allow_action')
+
+            saved = store.profiles()[0]['config']['modules']['approvals']
+            self.assertEqual(saved['always_allow_actions'], [rule])
+            self.assertEqual(resolved['scope'], 'action')
+            decision = ApprovalModule(store, store.job(job['id']), saved).before_tool({
+                'writes': True, 'handler': 'run_script', 'call': {'id': 'future-call'},
+                'arguments': rule['arguments'], 'approval_rule': rule,
+            })
+            self.assertEqual(decision['action'], 'allow')
+            self.assertEqual(decision['approval_scope'], 'action')
+            store.db.close()
+
+    def test_curl_domain_can_be_approved_permanently(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = Store(Path(tmp) / 'db')
+            profile = store.profiles()[0]
+            session = store.create_session('agent', profile['id'])
+            job = store.submit(session['id'], 'curl example')
+            store.claim()
+            arguments = {'url': 'https://api.example.com/v1', 'method': 'GET', 'body': ''}
+            store.pause_for_approval(job['id'], {
+                'messages': [], 'step': 1, 'response': {}, 'call_index': 0,
+                'results': [], 'seconds': 0,
+            }, {
+                'call_id': 'call-curl', 'step': 1, 'name': 'curl', 'handler': 'curl',
+                'arguments': arguments, 'rule': {'handler': 'curl', 'arguments': arguments},
+                'details': {}, 'reason': 'External request',
+            })
+            approval = store.approvals(job['id'])[0]
+            store.resolve_approval(approval['id'], 'always_allow_domain')
+            config = store.profiles()[0]['config']['modules']['approvals']
+            decision = ApprovalModule(store, store.job(job['id']), config).before_tool({
+                'writes': True, 'handler': 'curl', 'call': {'id': 'future-curl'},
+                'arguments': arguments,
+                'approval_rule': {'handler': 'curl', 'arguments': arguments},
+            })
+            self.assertEqual(decision['action'], 'allow')
+            self.assertEqual(decision['approval_domain'], 'api.example.com')
+            store.db.close()
+
+    def test_approved_script_is_denied_if_its_hash_changes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            script = root / 'checked.sh'
+            script.write_text('#!/bin/sh\necho first\n')
+            store = Store(root / 'db')
+            profile = store.profiles()[0]
+            profile['config']['tools'] = [{
+                'name': 'run_checked', 'handler': 'run_script', 'description': 'run',
+                'scope': '.', 'enabled': True,
+            }]
+            store.save_profile(profile['config'], profile['id'])
+            session = store.create_session('agent', profile['id'])
+            job = store.submit(session['id'], 'run checked script')
+            store.claim()
+            tools = Tools(root, profile['config']['tools'])
+            arguments = {'path': 'checked.sh', 'arguments': ''}
+            rule = tools.approval_rule('run_checked', arguments)
+            store.pause_for_approval(job['id'], {
+                'messages': [], 'step': 1, 'response': {}, 'call_index': 0,
+                'results': [], 'seconds': 0,
+            }, {
+                'call_id': 'call-script', 'step': 1, 'name': 'run_checked',
+                'handler': 'run_script', 'arguments': arguments, 'rule': rule,
+                'details': tools.approval_details('run_checked', rule), 'reason': 'Side effect',
+            })
+            approval = store.approvals(job['id'])[0]
+            store.resolve_approval(approval['id'], 'approved')
+            script.write_text('#!/bin/sh\necho changed\n')
+            changed_rule = tools.approval_rule('run_checked', arguments)
+            decision = ApprovalModule(store, store.job(job['id']),
+                                      profile['config']['modules']['approvals']).before_tool({
+                'writes': True, 'handler': 'run_script', 'call': {'id': 'call-script'},
+                'arguments': arguments, 'approval_rule': changed_rule,
+            })
+            self.assertEqual(decision['action'], 'deny')
+            self.assertIn('changed after approval', decision['reason'])
             store.db.close()
 
     def test_existing_database_migrates_module_and_analytics_columns(self):

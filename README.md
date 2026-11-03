@@ -23,7 +23,9 @@ The model handles one generation at a time. Profiles, chats and settings are sha
 - enough VRAM/RAM for the selected model
 - Python 3 for model download and maintenance scripts
 
-By default both APIs bind to `127.0.0.1`: the web UI uses port `18081`, the model API uses `18080`, and llama.cpp uses `Vulkan0`. Copy `.env.example` to `.env` to change these values without editing Compose.
+By default both APIs bind to `127.0.0.1`: the web UI uses port `18081`, the direct model API uses `18080`, and llama.cpp uses `Vulkan0`. The model container itself has only an internal Docker network; a fixed-upstream `model-api` proxy preserves loopback access without giving the model outbound Internet access. Copy `.env.example` to `.env` to change these values without editing Compose.
+
+`ALLOWED_HOSTS=*` accepts dynamic SSH forwards and arbitrary infrastructure hostnames. A public reverse-proxy deployment should replace it with an explicit comma-separated list such as `ALLOWED_HOSTS=192.0.2.10,harness.example.com,localhost,127.0.0.1`; strict mode rejects DNS-rebinding Host headers.
 
 ## Quick start
 
@@ -116,11 +118,11 @@ Profiles and chats can be deleted in the UI. A profile cannot be deleted while c
 
 Workshop configures independent runtime modules around every tool call:
 
-- **Approvals** pauses every mutating or external action. The pending call and continuation are stored in SQLite and survive a web-container restart. HTTP requests can be approved once or permanently for that exact domain in the current profile; permanent approval never bypasses the firewall allowlist or its other policies. The Workshop list can revoke permanent domain approval.
+- **Approvals** pauses every mutating or external action. The pending call and continuation are stored in SQLite and survive a web-container restart. Every action can be approved once or permanently for the exact operation and full argument object; HTTP additionally supports a permanent exact-domain rule. A `run_script` rule includes the script SHA256, and its approval card shows the content being approved. Changed script content no longer matches the approval. Permanent approval never bypasses firewall policies, and every rule can be revoked in Workshop.
 - **Firewall** enforces per-job tool/HTTP/script limits, an exact or `*.example.com` HTTP allowlist, optional private/special-use network blocking, secret blocking/redaction and prompt-injection warnings for file/search results. HTTP hostnames are resolved through DNS-over-HTTPS using `1.1.1.1`, with `8.8.8.8` as fallback, so intercepted host DNS is not trusted. An empty HTTP allowlist denies all HTTP calls.
 - **Analytics** records queue delay, model tokens/latency/finish reason, tool duration/result size, approvals, policy events, errors and completion time for the Logs view.
 
-Secret detection is regex-based. A matching secret in tool-call arguments blocks the call; matching fragments in tool results are replaced with `[REDACTED BY FIREWALL]`. Ordinary assistant text is not scanned. Prompt-injection detection is also a regex heuristic: it currently checks mostly English instruction-like phrases only in `read_file` and `search_text` results. A match adds a warning for the model and a `policy_alert` event, but does not block the result or guarantee that the model will ignore it.
+Secret detection is regex-based. The original user message remains visible in the UI and job storage, but matching fragments are replaced with `********` in every context assembled for the model. A matching secret in tool-call arguments blocks the call and is masked before response/event persistence or later model context; matching fragments in tool results become `[REDACTED BY FIREWALL]`. Unrecognized secret formats and ordinary assistant text are not scanned. Prompt-injection detection is also a regex heuristic: it currently checks mostly English instruction-like phrases only in `read_file` and `search_text` results. A match adds a warning for the model and a `policy_alert` event, but does not block the result or guarantee that the model will ignore it.
 
 Each module is a separate file under `app/harness/modules/` and is registered in `modules/__init__.py`. Removing it from the registry and default configuration removes it from validation and the runtime pipeline. These web-runtime modules do not wrap the minimal CLI mode.
 
@@ -148,11 +150,13 @@ Read fact.txt and report the project code.
 
 A request for `../project.txt` will be rejected.
 
-Available operations are `list_files`, `read_file`, `search_text`, `file_info`, `tree`, `sha256`, `write_file`, `append_file`, `replace_text`, `make_directory`, `copy_path`, `move_path`, `delete_path`, `chmod`, `http_request` and `run_script`.
+Available operations are `list_files`, `read_file`, `search_text`, `file_info`, `tree`, `sha256`, `write_file`, `append_file`, `replace_text`, `make_directory`, `copy_path`, `move_path`, `delete_path`, `chmod`, `http_request`, `curl` and `run_script`.
 
-`run_script` executes `.sh` files through Bash. Other files must first be made executable with `chmod`. Script arguments are parsed as arguments, not shell syntax. Combined stdout/stderr is returned to the model. Output is limited to 12,000 bytes and execution to 20 seconds.
+`http_request` uses Python's standard-library HTTP client. `curl` executes the real `/usr/bin/curl` binary with separately passed URL, method and body; arbitrary curl flags and shell syntax are intentionally not accepted. Both operations share the same domain allowlist, public-address validation, request limits and approval rules. Curl output is bounded and returned directly to the model, including its exit code and TLS/network errors.
 
-Filesystem scope is a path control for built-in tools, not an operating-system sandbox. A trusted script runs with the permissions and network access of the web container and can access all mounted workspace data.
+`run_script` executes `.sh` files through Bash. Other files must first be made executable with `chmod`. Script arguments are parsed as arguments, not shell syntax. Combined stdout/stderr is returned to the model. Scripts are limited to 1 MiB, output to 12,000 bytes and execution to 20 seconds. Service environment variables are not inherited by the child process.
+
+Filesystem scope is a path control for built-in tools, not an operating-system sandbox. `run_script` currently starts a subprocess inside the long-lived web container; it does not create a container per request or chat. The script can access both mounted `/workspace` and `/data` and the web-container network. Treat it as trusted code until the planned disposable runner is implemented.
 
 ## Command-line mode
 
@@ -199,6 +203,7 @@ When the context limit is reached, the oldest complete conversation turns are om
 docker compose ps
 docker compose logs -f --tail 50 web
 docker compose logs -f --tail 50 model
+docker compose logs -f --tail 50 model-api
 docker compose restart web
 docker compose stop
 docker compose up -d
@@ -207,8 +212,8 @@ docker compose up -d
 Stop only the model to release GPU memory, then start it again when needed:
 
 ```bash
-docker compose stop model
-docker compose start model
+docker compose stop model-api model
+docker compose start model model-api
 ```
 
 Other processes using the same GPU will compete with model generation for VRAM and compute resources.
