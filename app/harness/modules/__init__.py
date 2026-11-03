@@ -15,7 +15,7 @@ MODULE_TYPES = {
 def default_module_config():
     return {
         'firewall': {
-            'enabled': True, 'http_allowlist': [], 'block_private_networks': True,
+            'enabled': True, 'http_allowlist': [],
             'redact_secrets': True, 'detect_prompt_injection': True,
             'max_tool_calls': 20, 'max_http_requests': 3, 'max_script_runs': 2,
         },

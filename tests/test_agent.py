@@ -21,9 +21,8 @@ class ToolsTest(unittest.TestCase):
                 ('read_file', {'path': 'escape'}),
                 ('write_file', {'path': '../secret.txt', 'content': 'changed'}),
             ]:
-                with self.subTest(name=name, args=args):
-                    with self.assertRaises(ValueError):
-                        tools.execute(name, args)
+                with self.subTest(name=name, args=args), self.assertRaises(ValueError):
+                    tools.execute(name, args)
             self.assertEqual(outside.read_text(), 'secret')
 
     def test_file_roundtrip(self):
@@ -56,9 +55,8 @@ class LoopTest(unittest.TestCase):
                 'name': 'list_files', 'arguments': '{"path":"."}'}}]}
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            with patch('harness.agent.complete', return_value=response):
-                with self.assertRaises(RuntimeError):
-                    run_agent('loop', root, 'http://unused', 2, root / 'trace.jsonl')
+            with patch('harness.agent.complete', return_value=response), self.assertRaises(RuntimeError):
+                run_agent('loop', root, 'http://unused', 2, root / 'trace.jsonl')
 
 
 if __name__ == '__main__':

@@ -1,6 +1,7 @@
 """DNS-over-HTTPS resolver that bypasses intercepted host DNS."""
 import ipaddress
 import json
+import time
 import urllib.parse
 import urllib.request
 
@@ -11,11 +12,28 @@ PROVIDERS = (
 )
 
 
+CACHE_SECONDS = 10
+CACHE_LIMIT = 64
+_cache = {}
+
+
 def public_addresses(host):
     try:
         return [str(ipaddress.ip_address(host.split('%')[0]))]
     except ValueError:
         pass
+    key = host.lower().rstrip('.')
+    cached = _cache.get(key)
+    if cached and time.monotonic() - cached[0] < CACHE_SECONDS:
+        return list(cached[1])
+    addresses = _resolve(host)
+    if len(_cache) >= CACHE_LIMIT:
+        _cache.clear()
+    _cache[key] = (time.monotonic(), addresses)
+    return list(addresses)
+
+
+def _resolve(host):
     query = urllib.parse.urlencode({'name': host, 'type': 'A'})
     errors = []
     for provider in PROVIDERS:

@@ -1,0 +1,26 @@
+# CPU-only override for hosts without a Vulkan GPU:
+#   docker compose -f docker-compose.yml -f docker-compose.cpu.yml up -d
+services:
+  model:
+    image: ghcr.io/ggml-org/llama.cpp@sha256:10a38e6cc91760ab157f0a0a8546218d35f4a314432a70298abfa3d096829ad7
+    devices: !reset []
+    command: !override
+      - --model
+      - /models/${MODEL_FILE:-Qwen3.5-9B-Q4_K_M.gguf}
+      - --alias
+      - local-agent
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8080"
+      - --ctx-size
+      - "8192"
+      - --parallel
+      - "1"
+      - --cache-ram
+      - "0"
+      - --threads
+      - ${CPU_THREADS:-4}
+      - --jinja
+      - --verbosity
+      - "1"

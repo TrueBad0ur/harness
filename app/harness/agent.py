@@ -144,6 +144,46 @@ def default_tools():
                  scope='.', enabled=True) for name in ['list_files', 'read_file', 'write_file']]
 
 
+HTTP_METHODS = {'GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD'}
+URL_CHARS = re.compile(r'[\x21-\x7e]+')
+URL_HOST = re.compile(r'[A-Za-z0-9._-]+')
+
+
+def http_request_parts(args):
+    """Validate url/method/body once so urllib and curl see the same host."""
+    url = args['url']
+    if len(url) > 4096:
+        raise ValueError('URL exceeds the 4096-character limit')
+    parsed = urllib.parse.urlsplit(url)
+    if parsed.scheme not in {'http', 'https'} or not parsed.hostname:
+        raise ValueError('URL must use http or https')
+    if not URL_CHARS.fullmatch(url) or '\\' in url or '@' in parsed.netloc or not URL_HOST.fullmatch(parsed.hostname):
+        raise ValueError('URL must be plain ASCII without credentials, backslashes or encoded host names')
+    _ = parsed.port  # raises ValueError for a malformed or out-of-range port
+    method = args['method'].upper()
+    if method not in HTTP_METHODS:
+        raise ValueError('Unsupported HTTP method')
+    body = args['body'].encode('utf-8')
+    if len(body) > 12000:
+        raise ValueError('Request body exceeds the 12000-byte limit')
+    return parsed, method, body
+
+
+def tree_entries(directory, max_depth, depth=1):
+    """Yield (depth, name, is_dir) lazily so a huge tree is never walked past the limits."""
+    with os.scandir(directory) as entries:
+        for entry in sorted(entries, key=lambda item: item.name):
+            if entry.is_symlink():
+                continue
+            is_dir = entry.is_dir(follow_symlinks=False)
+            yield depth, entry.name, is_dir
+            if is_dir and depth < max_depth:
+                try:
+                    yield from tree_entries(entry.path, max_depth, depth + 1)
+                except OSError:  # unreadable subdirectory: list it, skip its contents
+                    continue
+
+
 class Tools:
     def __init__(self, root, definitions=None, writable=True):
         self.root = root.resolve()
@@ -175,7 +215,10 @@ class Tools:
         handler = definition['handler'] if definition else name
         rule = {'handler': handler, 'arguments': arguments}
         if definition and handler == 'run_script':
-            path = self.path(arguments.get('path', ''), definition['scope'])
+            try:
+                path = self.path(arguments.get('path', ''), definition['scope'])
+            except ValueError:
+                return rule
             if path.is_file():
                 if path.stat().st_size > 1024 * 1024:
                     raise ValueError('Scripts are limited to 1 MiB')
@@ -209,237 +252,241 @@ class Tools:
                 not isinstance(args[key], str) for key in properties):
             raise ValueError('Arguments must match the tool schema')
         path = self.path(args['path'], definition['scope']) if 'path' in args else None
-        if handler == 'list_files':
-            entries = list(itertools.islice(path.iterdir(), 1001))
-            truncated = len(entries) > 1000
-            lines = [p.name + ('/' if p.is_dir() else '') for p in sorted(entries[:1000])]
-            if truncated:
-                lines.append('… truncated at 1000 entries')
-            return '\n'.join(lines)[:12000]
-        if handler == 'read_file':
-            return self.limited_text(path)
-        if handler == 'write_file':
-            content = args['content']
-            if len(content.encode('utf-8')) > 12000:
-                raise ValueError('Content exceeds the 12000-byte limit')
-            path.write_text(content, encoding='utf-8')
-            return f'Written {args["path"]}'
-        if handler == 'file_info':
-            return json.dumps({'path': args['path'], 'bytes': path.stat().st_size,
-                               'directory': path.is_dir()})
-        if handler == 'make_directory':
-            path.mkdir()
-            return f'Directory ready: {args["path"]}'
-        if handler == 'append_file':
-            content = args['content']
-            current_size = path.stat().st_size if path.exists() else 0
-            if current_size + len(content.encode('utf-8')) > 12000:
-                raise ValueError('Result would exceed the 12000-byte limit')
-            with path.open('a', encoding='utf-8') as output:
-                output.write(content)
-            return f'Appended {len(content.encode("utf-8"))} bytes to {args["path"]}'
-        if handler == 'replace_text':
-            if not args['old']:
-                raise ValueError('Old text must not be empty')
-            content = self.limited_text(path)
-            count = content.count(args['old'])
-            if not count:
-                raise ValueError('Old text was not found')
-            result = content.replace(args['old'], args['new'])
-            if len(result.encode('utf-8')) > 12000:
-                raise ValueError('Result would exceed the 12000-byte limit')
-            path.write_text(result, encoding='utf-8')
-            return f'Replaced {count} occurrence(s) in {args["path"]}'
-        if handler in {'copy_path', 'move_path'}:
-            source, destination = self.paths(definition, args['source'], args['destination'])
-            scope_root = self.path('.', definition['scope'])
-            if source == scope_root:
-                raise ValueError('The scope root cannot be copied or moved')
-            raw_source = self.root / definition['scope'] / args['source']
-            if raw_source.is_symlink() or (source.is_dir() and any(item.is_symlink() for item in source.rglob('*'))):
-                raise ValueError('Copying or moving symbolic links is not supported')
-            if destination.exists():
-                raise ValueError('Destination already exists')
-            if not destination.parent.is_dir():
-                raise ValueError('Destination parent directory does not exist')
-            if handler == 'copy_path':
-                candidates = list(itertools.islice(source.rglob('*'), 1001)) if source.is_dir() else [source]
-                if len(candidates) > 1000:
-                    raise ValueError('Copy is limited to 1000 entries')
-                total_size = sum(item.stat().st_size for item in candidates if item.is_file())
-                if total_size > 10 * 1024 * 1024:
-                    raise ValueError('Copy is limited to 10 MiB')
-                shutil.copytree(source, destination) if source.is_dir() else shutil.copy2(source, destination)
-                return f'Copied {args["source"]} to {args["destination"]}'
-            shutil.move(source, destination)
-            return f'Moved {args["source"]} to {args["destination"]}'
-        if handler == 'delete_path':
-            if path == self.path('.', definition['scope']):
-                raise ValueError('The scope root cannot be deleted')
-            raw = self.root / definition['scope'] / args['path']
-            if raw.is_symlink():
-                raise ValueError('Deleting symbolic links is not supported')
-            if path.is_dir():
-                path.rmdir()
-            else:
-                path.unlink()
-            return f'Deleted {args["path"]}'
-        if handler == 'chmod':
-            if not re.fullmatch(r'0?[0-7]{3}', args['mode']):
-                raise ValueError('Mode must be three octal digits, optionally prefixed with 0')
-            mode = int(args['mode'], 8) & 0o777
-            path.chmod(mode)
-            return f'Changed {args["path"]} permissions to {mode:04o}'
-        if handler == 'sha256':
-            if not path.is_file():
-                raise ValueError('SHA256 requires a regular file')
-            if path.stat().st_size > 100 * 1024 * 1024:
-                raise ValueError('SHA256 is limited to files of 100 MiB')
-            with path.open('rb') as source:
-                digest = hashlib.file_digest(source, 'sha256').hexdigest()
-            return f'{digest}  {args["path"]}'
-        if handler == 'tree':
+        operation = getattr(self, f'_do_{handler}', None)
+        if operation is None:
+            raise ValueError(f'Unsupported operation: {handler}')
+        return operation(definition, args, path)
+
+    def _do_copy_path(self, definition, args, path):
+        return self._copy_or_move('copy_path', definition, args)
+
+    def _do_move_path(self, definition, args, path):
+        return self._copy_or_move('move_path', definition, args)
+
+    def _do_list_files(self, definition, args, path):
+        entries = list(itertools.islice(path.iterdir(), 1001))
+        truncated = len(entries) > 1000
+        lines = [p.name + ('/' if p.is_dir() else '') for p in sorted(entries[:1000])]
+        if truncated:
+            lines.append('… truncated at 1000 entries')
+        return '\n'.join(lines)[:12000]
+
+    def _do_read_file(self, definition, args, path):
+        return self.limited_text(path)
+
+    def _do_write_file(self, definition, args, path):
+        content = args['content']
+        if len(content.encode('utf-8')) > 12000:
+            raise ValueError('Content exceeds the 12000-byte limit')
+        path.write_text(content, encoding='utf-8')
+        return f'Written {args["path"]}'
+
+    def _do_file_info(self, definition, args, path):
+        return json.dumps({'path': args['path'], 'bytes': path.stat().st_size,
+                           'directory': path.is_dir()})
+
+    def _do_make_directory(self, definition, args, path):
+        path.mkdir()
+        return f'Directory ready: {args["path"]}'
+
+    def _do_append_file(self, definition, args, path):
+        content = args['content']
+        current_size = path.stat().st_size if path.exists() else 0
+        if current_size + len(content.encode('utf-8')) > 12000:
+            raise ValueError('Result would exceed the 12000-byte limit')
+        with path.open('a', encoding='utf-8') as output:
+            output.write(content)
+        return f'Appended {len(content.encode("utf-8"))} bytes to {args["path"]}'
+
+    def _do_replace_text(self, definition, args, path):
+        if not args['old']:
+            raise ValueError('Old text must not be empty')
+        content = self.limited_text(path)
+        count = content.count(args['old'])
+        if not count:
+            raise ValueError('Old text was not found')
+        result = content.replace(args['old'], args['new'])
+        if len(result.encode('utf-8')) > 12000:
+            raise ValueError('Result would exceed the 12000-byte limit')
+        path.write_text(result, encoding='utf-8')
+        return f'Replaced {count} occurrence(s) in {args["path"]}'
+
+    def _copy_or_move(self, handler, definition, args):
+        source, destination = self.paths(definition, args['source'], args['destination'])
+        scope_root = self.path('.', definition['scope'])
+        if source == scope_root:
+            raise ValueError('The scope root cannot be copied or moved')
+        raw_source = self.root / definition['scope'] / args['source']
+        if raw_source.is_symlink() or (source.is_dir() and any(item.is_symlink() for item in source.rglob('*'))):
+            raise ValueError('Copying or moving symbolic links is not supported')
+        if destination.exists():
+            raise ValueError('Destination already exists')
+        if not destination.parent.is_dir():
+            raise ValueError('Destination parent directory does not exist')
+        if handler == 'copy_path':
+            candidates = list(itertools.islice(source.rglob('*'), 1001)) if source.is_dir() else [source]
+            if len(candidates) > 1000:
+                raise ValueError('Copy is limited to 1000 entries')
+            total_size = sum(item.stat().st_size for item in candidates if item.is_file())
+            if total_size > 10 * 1024 * 1024:
+                raise ValueError('Copy is limited to 10 MiB')
+            shutil.copytree(source, destination) if source.is_dir() else shutil.copy2(source, destination)
+            return f'Copied {args["source"]} to {args["destination"]}'
+        shutil.move(source, destination)
+        return f'Moved {args["source"]} to {args["destination"]}'
+
+    def _do_delete_path(self, definition, args, path):
+        if path == self.path('.', definition['scope']):
+            raise ValueError('The scope root cannot be deleted')
+        raw = self.root / definition['scope'] / args['path']
+        if raw.is_symlink():
+            raise ValueError('Deleting symbolic links is not supported')
+        if path.is_dir():
+            path.rmdir()
+        else:
+            path.unlink()
+        return f'Deleted {args["path"]}'
+
+    def _do_chmod(self, definition, args, path):
+        if not re.fullmatch(r'0?[0-7]{3}', args['mode']):
+            raise ValueError('Mode must be three octal digits, optionally prefixed with 0')
+        mode = int(args['mode'], 8) & 0o777
+        path.chmod(mode)
+        return f'Changed {args["path"]} permissions to {mode:04o}'
+
+    def _do_sha256(self, definition, args, path):
+        if not path.is_file():
+            raise ValueError('SHA256 requires a regular file')
+        if path.stat().st_size > 100 * 1024 * 1024:
+            raise ValueError('SHA256 is limited to files of 100 MiB')
+        with path.open('rb') as source:
+            digest = hashlib.file_digest(source, 'sha256').hexdigest()
+        return f'{digest}  {args["path"]}'
+
+    def _do_tree(self, definition, args, path):
+        try:
+            max_depth = int(args['max_depth'])
+        except ValueError as exc:
+            raise ValueError('max_depth must be an integer from 1 to 6') from exc
+        if not 1 <= max_depth <= 6:
+            raise ValueError('max_depth must be an integer from 1 to 6')
+        if not path.is_dir():
+            raise ValueError('Tree path must be a directory')
+        lines = [args['path']]
+        for depth, name, is_dir in tree_entries(path, max_depth):
+            lines.append('  ' * depth + name + ('/' if is_dir else ''))
+            if len(lines) >= 400:
+                lines.append('… truncated at 400 entries')
+                break
+        return '\n'.join(lines)[:12000]
+
+    def _do_http_request(self, definition, args, path):
+        _, method, body = http_request_parts(args)
+        body = body or None
+        request = urllib.request.Request(args['url'], data=body, method=method,
+                                         headers={'User-Agent': 'HarnessLab/1.0'})
+        try:
+            response = urllib.request.build_opener(
+                urllib.request.ProxyHandler({}), NoRedirect,
+                PublicDNSHTTPHandler, PublicDNSHTTPSHandler).open(request, timeout=15)
+        except urllib.error.HTTPError as exc:
+            response = exc
+        with response:
+            data = response.read(12001)
+            truncated = len(data) > 12000
+            data = data[:12000]
+            content_type = response.headers.get('Content-Type', '')
+            text = data.decode('utf-8', errors='replace')
+            suffix = '\n… response truncated' if truncated else ''
+            return f'HTTP {response.status}\nURL: {response.geturl()}\nContent-Type: {content_type}\n\n{text}{suffix}'
+
+    def _do_curl(self, definition, args, path):
+        parsed, method, body = http_request_parts(args)
+        port = parsed.port or (443 if parsed.scheme == 'https' else 80)
+        command = [
+            '/usr/bin/curl', '--disable', '--silent', '--show-error', '--include',
+            '--max-time', '15', '--connect-timeout', '10', '--max-redirs', '0',
+            '--max-filesize', '12000', '--limit-rate', '32K', '--noproxy', '*',
+            '--proto', '=http,https', '--globoff',
+            *(['--head'] if method == 'HEAD' else ['--request', method]),
+        ]
+        for address in global_addresses(parsed.hostname):
+            command.extend(['--resolve', f'{parsed.hostname}:{port}:{address}'])
+        if body:
+            command.extend(['--data-binary', '@-'])
+        command.extend(['--url', args['url']])
+        process = subprocess.run(
+            command, input=body, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            timeout=20, check=False,
+            env={'PATH': '/usr/local/bin:/usr/bin:/bin', 'LANG': 'C.UTF-8'})
+        output = process.stdout[:12000]
+        suffix = '\n… output truncated' if len(process.stdout) > 12000 else ''
+        return f'Curl exit code: {process.returncode}\n{output.decode("utf-8", errors="replace")}{suffix}'
+
+    def _do_run_script(self, definition, args, path):
+        if not path.is_file():
+            raise ValueError('Script path must be a regular file')
+        if path.stat().st_size > 1024 * 1024:
+            raise ValueError('Scripts are limited to 1 MiB')
+        arguments = shlex.split(args['arguments'])
+        if len(arguments) > 32:
+            raise ValueError('At most 32 arguments are allowed')
+        command = ['/bin/bash', str(path), *arguments] if path.suffix == '.sh' else [str(path), *arguments]
+        if path.suffix != '.sh' and not os.access(path, os.X_OK):
+            raise ValueError('Non-shell script must be executable; use chmod first')
+        process = subprocess.Popen(command, cwd=self.path('.', definition['scope']),
+                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                   start_new_session=True,
+                                   env={'PATH': '/usr/local/bin:/usr/bin:/bin', 'LANG': 'C.UTF-8'})
+        selector = selectors.DefaultSelector()
+        selector.register(process.stdout, selectors.EVENT_READ)
+        output = bytearray()
+        truncated = False
+        deadline = time.monotonic() + 20
+        timed_out = False
+        while selector.get_map() or process.poll() is None:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0 and process.poll() is None:
+                os.killpg(process.pid, signal.SIGKILL)
+                timed_out = True
+            for key, _ in selector.select(timeout=max(0, min(0.1, remaining))):
+                chunk = os.read(key.fd, 4096)
+                if not chunk:
+                    selector.unregister(key.fileobj)
+                    continue
+                available = 12000 - len(output)
+                output.extend(chunk[:max(0, available)])
+                truncated = truncated or len(chunk) > available
+            if timed_out and process.poll() is not None and not selector.get_map():
+                break
+        selector.close()
+        process.wait()
+        process.stdout.close()
+        text = output.decode('utf-8', errors='replace')
+        if timed_out:
+            raise ValueError(f'Script exceeded the 20-second timeout. Output:\n{text}')
+        suffix = '\n… output truncated' if truncated else ''
+        return f'Exit code: {process.returncode}\n{text}{suffix}'
+
+    def _do_search_text(self, definition, args, path):
+        found = []
+        for index, file in enumerate(path.rglob('*') if path.is_dir() else [path]):
+            if index >= 200:
+                break
+            if not file.resolve().is_relative_to((self.root / definition['scope']).resolve()):
+                continue
+            if not file.is_file() or file.stat().st_size > 12000:
+                continue
             try:
-                max_depth = int(args['max_depth'])
-            except ValueError as exc:
-                raise ValueError('max_depth must be an integer from 1 to 6') from exc
-            if not 1 <= max_depth <= 6:
-                raise ValueError('max_depth must be an integer from 1 to 6')
-            if not path.is_dir():
-                raise ValueError('Tree path must be a directory')
-            lines = [args['path']]
-            base_parts = len(path.parts)
-            for candidate in path.rglob('*'):
-                depth = len(candidate.parts) - base_parts
-                if depth > max_depth or candidate.is_symlink():
-                    continue
-                lines.append('  ' * depth + candidate.name + ('/' if candidate.is_dir() else ''))
-                if len(lines) >= 400:
-                    lines.append('… truncated at 400 entries')
-                    break
-            return '\n'.join(lines)[:12000]
-        if handler == 'http_request':
-            parsed = urllib.parse.urlsplit(args['url'])
-            if len(args['url']) > 4096:
-                raise ValueError('URL exceeds the 4096-character limit')
-            if parsed.scheme not in {'http', 'https'} or not parsed.netloc:
-                raise ValueError('URL must use http or https')
-            method = args['method'].upper()
-            if method not in {'GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD'}:
-                raise ValueError('Unsupported HTTP method')
-            body = args['body'].encode('utf-8') if args['body'] else None
-            if body is not None and len(body) > 12000:
-                raise ValueError('Request body exceeds the 12000-byte limit')
-            request = urllib.request.Request(args['url'], data=body, method=method,
-                                             headers={'User-Agent': 'HarnessLab/1.0'})
-            try:
-                response = urllib.request.build_opener(
-                    urllib.request.ProxyHandler({}), NoRedirect,
-                    PublicDNSHTTPHandler, PublicDNSHTTPSHandler).open(request, timeout=15)
-            except urllib.error.HTTPError as exc:
-                response = exc
-            with response:
-                data = response.read(12001)
-                truncated = len(data) > 12000
-                data = data[:12000]
-                content_type = response.headers.get('Content-Type', '')
-                text = data.decode('utf-8', errors='replace')
-                suffix = '\n… response truncated' if truncated else ''
-                return f'HTTP {response.status}\nURL: {response.geturl()}\nContent-Type: {content_type}\n\n{text}{suffix}'
-        if handler == 'curl':
-            parsed = urllib.parse.urlsplit(args['url'])
-            if len(args['url']) > 4096:
-                raise ValueError('URL exceeds the 4096-character limit')
-            if parsed.scheme not in {'http', 'https'} or not parsed.hostname:
-                raise ValueError('URL must use http or https')
-            method = args['method'].upper()
-            if method not in {'GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD'}:
-                raise ValueError('Unsupported HTTP method')
-            body = args['body'].encode('utf-8')
-            if len(body) > 12000:
-                raise ValueError('Request body exceeds the 12000-byte limit')
-            port = parsed.port or (443 if parsed.scheme == 'https' else 80)
-            command = [
-                '/usr/bin/curl', '--disable', '--silent', '--show-error', '--include',
-                '--max-time', '15', '--connect-timeout', '10', '--max-redirs', '0',
-                '--max-filesize', '12000', '--limit-rate', '32K', '--noproxy', '*',
-                '--proto', '=http,https', '--request', method,
-            ]
-            for address in global_addresses(parsed.hostname):
-                command.extend(['--resolve', f'{parsed.hostname}:{port}:{address}'])
-            if body:
-                command.extend(['--data-binary', args['body']])
-            command.extend(['--url', args['url']])
-            process = subprocess.run(
-                command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                timeout=20, check=False,
-                env={'PATH': '/usr/local/bin:/usr/bin:/bin', 'LANG': 'C.UTF-8'})
-            output = process.stdout[:12000]
-            suffix = '\n… output truncated' if len(process.stdout) > 12000 else ''
-            return f'Curl exit code: {process.returncode}\n{output.decode("utf-8", errors="replace")}{suffix}'
-        if handler == 'run_script':
-            if not path.is_file():
-                raise ValueError('Script path must be a regular file')
-            if path.stat().st_size > 1024 * 1024:
-                raise ValueError('Scripts are limited to 1 MiB')
-            arguments = shlex.split(args['arguments'])
-            if len(arguments) > 32:
-                raise ValueError('At most 32 arguments are allowed')
-            command = ['/bin/bash', str(path), *arguments] if path.suffix == '.sh' else [str(path), *arguments]
-            if path.suffix != '.sh' and not os.access(path, os.X_OK):
-                raise ValueError('Non-shell script must be executable; use chmod first')
-            process = subprocess.Popen(command, cwd=self.path('.', definition['scope']),
-                                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                       start_new_session=True,
-                                       env={'PATH': '/usr/local/bin:/usr/bin:/bin', 'LANG': 'C.UTF-8'})
-            selector = selectors.DefaultSelector()
-            selector.register(process.stdout, selectors.EVENT_READ)
-            output = bytearray()
-            truncated = False
-            deadline = time.monotonic() + 20
-            timed_out = False
-            while selector.get_map() or process.poll() is None:
-                remaining = deadline - time.monotonic()
-                if remaining <= 0 and process.poll() is None:
-                    os.killpg(process.pid, signal.SIGKILL)
-                    timed_out = True
-                for key, _ in selector.select(timeout=max(0, min(0.1, remaining))):
-                    chunk = os.read(key.fd, 4096)
-                    if not chunk:
-                        selector.unregister(key.fileobj)
-                        continue
-                    available = 12000 - len(output)
-                    output.extend(chunk[:max(0, available)])
-                    truncated = truncated or len(chunk) > available
-                if timed_out and process.poll() is not None and not selector.get_map():
-                    break
-            selector.close()
-            process.wait()
-            process.stdout.close()
-            text = output.decode('utf-8', errors='replace')
-            if timed_out:
-                raise ValueError(f'Script exceeded the 20-second timeout. Output:\n{text}')
-            suffix = '\n… output truncated' if truncated else ''
-            return f'Exit code: {process.returncode}\n{text}{suffix}'
-        if handler == 'search_text':
-            found = []
-            for index, file in enumerate(path.rglob('*') if path.is_dir() else [path]):
-                if index >= 200:
-                    break
-                if not file.resolve().is_relative_to((self.root / definition['scope']).resolve()):
-                    continue
-                if not file.is_file() or file.stat().st_size > 12000:
-                    continue
-                try:
-                    lines = file.read_text(encoding='utf-8').splitlines()
-                except UnicodeError:
-                    continue
-                for number, line in enumerate(lines, 1):
-                    if args['query'].casefold() in line.casefold():
-                        found.append(f'{file.relative_to(self.root)}:{number}: {line}')
-                        if len(found) >= 40:
-                            return '\n'.join(found)[:12000]
-            return '\n'.join(found)[:12000] or 'No matches in the inspected files.'
+                lines = file.read_text(encoding='utf-8').splitlines()
+            except UnicodeError:
+                continue
+            for number, line in enumerate(lines, 1):
+                if args['query'].casefold() in line.casefold():
+                    found.append(f'{file.relative_to(self.root)}:{number}: {line}')
+                    if len(found) >= 40:
+                        return '\n'.join(found)[:12000]
+        return '\n'.join(found)[:12000] or 'No matches in the inspected files.'
 
 
 def complete(endpoint, messages, tools=None, settings=None, on_delta=None, on_metrics=None):

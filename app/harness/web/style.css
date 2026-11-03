@@ -115,6 +115,10 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
   padding:8px 11px;
   font-size:12px
 }
+.load-earlier{
+  align-self:center;
+  margin:12px auto
+}
 .danger{
   color:var(--red);
   border-color:var(--danger-border)
@@ -651,7 +655,7 @@ progress::-moz-progress-bar{
 .job-footer.complete{
   color:var(--accent)
 }
-.job-footer.error,.error-text{
+.job-footer.error{
   color:var(--red)
 }
 .snapshot{
