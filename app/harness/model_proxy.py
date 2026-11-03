@@ -1,34 +1,20 @@
 """Fixed-upstream loopback proxy for direct access to the isolated model API."""
 import http.client
 import os
-import threading
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
+
+from .httpcommon import BoundedThreadingHTTPServer, allowed_hosts_from_env, host_allowed
 
 
 UPSTREAM_HOST = os.environ.get('UPSTREAM_HOST', 'model')
 UPSTREAM_PORT = int(os.environ.get('UPSTREAM_PORT', '8080'))
 MAX_BODY = 2 * 1024 * 1024
+ALLOWED_HOSTS = allowed_hosts_from_env()
 
 
-class Server(ThreadingHTTPServer):
-    daemon_threads = True
+class Server(BoundedThreadingHTTPServer):
     request_queue_size = 16
-
-    def __init__(self, address, handler):
-        self.slots = threading.BoundedSemaphore(16)
-        super().__init__(address, handler)
-
-    def process_request(self, request, client_address):
-        if not self.slots.acquire(blocking=False):
-            request.close()
-            return
-        super().process_request(request, client_address)
-
-    def process_request_thread(self, request, client_address):
-        try:
-            super().process_request_thread(request, client_address)
-        finally:
-            self.slots.release()
+    max_requests = 16
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -39,7 +25,11 @@ class Handler(BaseHTTPRequestHandler):
         self.connection.settimeout(120)
 
     def proxy(self):
+        upstream = None
+        headers_sent = False
         try:
+            if not host_allowed(self.headers.get('Host'), ALLOWED_HOSTS):
+                return self.send_error(421)
             length = int(self.headers.get('Content-Length', '0'))
             if length < 0 or length > MAX_BODY:
                 return self.send_error(413)
@@ -59,14 +49,18 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header('Cache-Control', 'no-store')
             self.send_header('Connection', 'close')
             self.end_headers()
+            headers_sent = True
             while chunk := response.read(65536):
                 self.wfile.write(chunk)
                 self.wfile.flush()
             self.close_connection = True
-            upstream.close()
         except (OSError, ValueError, http.client.HTTPException):
-            if not self.wfile.closed:
+            self.close_connection = True
+            if not headers_sent:
                 self.send_error(502)
+        finally:
+            if upstream is not None:
+                upstream.close()
 
     do_GET = proxy
     do_POST = proxy

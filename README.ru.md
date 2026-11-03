@@ -18,7 +18,7 @@ Self-hosted интерфейс для запуска локальных GGUF-м�
 ## Требования
 
 - Linux с Docker и Docker Compose
-- совместимая с Vulkan видеокарта, поддерживаемая llama.cpp
+- совместимая с Vulkan видеокарта, поддерживаемая llama.cpp (или режим только на CPU, см. «Сборка и запуск»)
 - около 6 ГБ на диске для модели
 - достаточно VRAM/RAM для выбранной модели
 - Python 3 для загрузки модели и служебных скриптов
@@ -27,16 +27,72 @@ Self-hosted интерфейс для запуска локальных GGUF-м�
 
 `ALLOWED_HOSTS=*` принимает динамические SSH-forward и произвольные имена в разных инфраструктурах. При публикации за reverse proxy замените его явным списком, например `ALLOWED_HOSTS=192.0.2.10,harness.example.com,localhost,127.0.0.1`; строгий режим отклоняет DNS-rebinding Host headers.
 
-## Быстрый запуск
+## Сборка и запуск
+
+Оба режима используют одни и те же образы; CPU-override лишь заменяет образ модели и убирает GPU-устройство. Один раз подготовьте каталоги и файл окружения:
 
 ```bash
 git clone <repository-url> harness
 cd harness
 mkdir -p data workspace models runs
 cp .env.example .env
-python3 scripts/download_model.py
-docker compose up -d --build
+```
+
+Отредактируйте `.env` (все переменные необязательны; значения по умолчанию подходят для запуска на GPU):
+
+| Переменная | Назначение | По умолчанию |
+|---|---|---|
+| `MODEL_FILE` | GGUF-файл в `models/` | `Qwen3.5-9B-Q4_K_M.gguf` |
+| `MODEL_NAME` | имя модели в интерфейсе | `Qwen3.5 9B` |
+| `GPU_DEVICE` | Vulkan-устройство llama.cpp (только режим GPU) | `Vulkan0` |
+| `CPU_THREADS` | число потоков llama.cpp (только режим CPU) | `4` |
+| `COMPOSE_FILE` | для режима CPU: `docker-compose.yml:docker-compose.cpu.yml` | не задана (GPU) |
+| `WEB_BIND_ADDRESS`, `WEB_PORT` | адрес и порт веб-интерфейса | `127.0.0.1`, `18081` |
+| `MODEL_BIND_ADDRESS`, `MODEL_PORT` | адрес и порт прямого API модели | `127.0.0.1`, `18080` |
+| `ALLOWED_HOSTS` | допустимые заголовки `Host` (`*` или список через запятую) | `*` |
+
+### С Vulkan GPU
+
+```bash
+python3 scripts/download_model.py 9b      # или 2b / 0.8b; затем задайте MODEL_FILE и MODEL_NAME в .env
+docker compose build
+docker compose up -d
 docker compose ps
+```
+
+На хосте должен быть `/dev/dri`. Если контейнер модели не находит устройство, посмотрите список Vulkan-устройств в `docker compose logs model` и задайте `GPU_DEVICE` (например, `Vulkan1`).
+
+### Только CPU
+
+```bash
+python3 scripts/download_model.py 2b      # рекомендуются 2B или 0.8B; 9B работает, но медленно
+```
+
+Задайте в `.env`:
+
+```dotenv
+MODEL_FILE=Qwen3.5-2B-Q4_K_M.gguf
+MODEL_NAME="Qwen3.5 2B"
+COMPOSE_FILE=docker-compose.yml:docker-compose.cpu.yml
+CPU_THREADS=8
+```
+
+Дальше команды те же, что и в режиме GPU; `COMPOSE_FILE` заставляет каждую команду `docker compose` использовать override:
+
+```bash
+docker compose build
+docker compose up -d
+docker compose ps
+```
+
+Без `COMPOSE_FILE` указывайте оба файла каждый раз: `docker compose -f docker-compose.yml -f docker-compose.cpu.yml up -d --build`. Итоговую конфигурацию показывает `docker compose config`: в режиме CPU у сервиса `model` нет `devices`, используется `--threads`.
+
+### Применение изменений
+
+```bash
+docker compose build web && docker compose up -d web            # изменился код приложения
+docker compose up -d --force-recreate model model-api web      # изменились модель, .env или настройки Compose
+docker compose down                                             # остановить и удалить контейнеры (data/, workspace/, models/ сохраняются)
 ```
 
 Дождитесь загрузки модели:
@@ -89,6 +145,8 @@ docker compose up -d --force-recreate model web
 4. Откройте **Мастерскую**, чтобы изменить инструкции, лимиты, инструменты и filesystem scope.
 5. Сохраните профиль перед использованием новой конфигурации.
 
+Диалог открывается с 20 новейшими запросами; кнопка **Загрузить более ранние сообщения** в Чате и Логах подгружает старые (API принимает `GET /api/sessions/<id>?limit=<1-100>&before=<job-id>`). Счётчик Jobs в Логах показывает `20+`, пока старые запросы не загружены.
+
 Каждое сообщение запускается в режиме агента. Модель может ответить сразу или вызвать разрешённые инструменты. Изменения профиля применяются к следующим сообщениям, в том числе в существующем диалоге, но не затрагивают уже поставленные в очередь запросы.
 
 Одновременно выполняется одна генерация. Остальные запросы попадают в сохраняемую очередь. Закрытие вкладки не отменяет запрос; для отмены используйте **Остановить**. После повторного открытия страницы история и состояние восстанавливаются.
@@ -119,7 +177,7 @@ docker compose up -d --force-recreate model web
 В Мастерской настраиваются независимые runtime-модули, окружающие каждый tool call:
 
 - **Подтверждения** останавливают каждое изменяющее или внешнее действие. Ожидающий вызов и продолжение сохраняются в SQLite и переживают перезапуск web-контейнера. Любое действие можно разрешить один раз или навсегда для точной операции и полного объекта аргументов; для HTTP дополнительно доступно постоянное правило точного домена. Правило `run_script` включает SHA256 скрипта, а карточка подтверждения показывает его содержимое. Изменённый скрипт больше не совпадает с подтверждением. Постоянное разрешение не обходит firewall policy, любое правило можно удалить в Мастерской.
-- **Firewall** применяет лимиты tools/HTTP/scripts на job, allowlist точных доменов или `*.example.com`, опциональную блокировку private/special-use сетей, блокировку/редактирование секретов и предупреждения о prompt injection в результатах чтения/поиска. HTTP-домены разрешаются через DNS-over-HTTPS на `1.1.1.1`, с fallback на `8.8.8.8`, поэтому перехваченный DNS хоста не считается доверенным. Пустой HTTP allowlist запрещает все HTTP-вызовы.
+- **Firewall** применяет лимиты tools/HTTP/scripts на job, allowlist точных доменов или `*.example.com`, блокировку/редактирование секретов и предупреждения о prompt injection в результатах чтения/поиска. HTTP-домены разрешаются через DNS-over-HTTPS на `1.1.1.1`, с fallback на `8.8.8.8`, поэтому перехваченный DNS хоста не считается доверенным. Пустой HTTP allowlist запрещает все HTTP-вызовы.
 - **Analytics** записывает ожидание в очереди, токены/задержку/finish reason модели, длительность и размер результата tool, подтверждения, policy events, ошибки и общее время для вкладки Логи.
 
 Поиск секретов основан на регулярных выражениях. Оригинальное user message остаётся видимым в UI и job storage, но найденные фрагменты заменяются на `********` при каждой сборке context для модели. Секрет в аргументах tool call блокирует вызов и маскируется до сохранения ответа/event и последующего context; совпадения в результате tool заменяются на `[REDACTED BY FIREWALL]`. Неизвестные фильтру форматы и обычный текст ответа модели не проверяются. Поиск prompt injection тоже эвристический: сейчас он ищет преимущественно англоязычные фразы только в результатах `read_file` и `search_text`. Совпадение добавляет предупреждение для модели и событие `policy_alert`, но не блокирует результат и не гарантирует, что модель проигнорирует инструкцию.
@@ -152,7 +210,7 @@ Read fact.txt and report the project code.
 
 Доступны операции `list_files`, `read_file`, `search_text`, `file_info`, `tree`, `sha256`, `write_file`, `append_file`, `replace_text`, `make_directory`, `copy_path`, `move_path`, `delete_path`, `chmod`, `http_request`, `curl` и `run_script`.
 
-`http_request` использует HTTP client стандартной библиотеки Python. `curl` запускает настоящий `/usr/bin/curl`, передавая URL, method и body отдельными аргументами; произвольные curl flags и shell syntax намеренно не принимаются. Обе операции используют общий domain allowlist, проверку публичных адресов, лимиты запросов и approval rules. Ограниченный вывод curl вместе с exit code и TLS/network errors возвращается модели напрямую.
+`http_request` использует HTTP client стандартной библиотеки Python. `curl` запускает настоящий `/usr/bin/curl`, передавая URL, method и body отдельными аргументами; произвольные curl flags и shell syntax намеренно не принимаются. Обе операции используют общий валидатор аргументов (только простые ASCII URL без учётных данных, обратных слэшей и percent-encoded имён хоста, чтобы urllib и curl не расходились в понимании цели), общий domain allowlist, проверку публичных адресов, лимиты запросов и approval rules. Ограниченный вывод curl вместе с exit code и TLS/network errors возвращается модели напрямую.
 
 `run_script` запускает `.sh` через Bash. Для других файлов сначала нужно установить исполняемый бит через `chmod`. Аргументы разбираются как аргументы, а не как shell-синтаксис. Объединённые stdout/stderr возвращаются модели. Размер скрипта ограничен 1 МиБ, вывод — 12 000 байтами, выполнение — 20 секундами. Дочерний процесс не наследует переменные окружения сервисов.
 
@@ -242,7 +300,7 @@ docker compose ps
 
 ## Тесты и проверки
 
-Запускайте точечные тесты по одному:
+Запускайте точечные тесты по одному (`tests/test_hardening.py` покрывает проверку URL, curl, пагинацию, model proxy, DoH-кеш и сценарии worker с фейковой моделью без настоящей модели):
 
 ```bash
 PYTHONPATH=app python3 -m unittest tests.test_agent.ToolsTest.test_workspace_boundary
@@ -258,6 +316,8 @@ python3 scripts/check_web.py history
 python3 scripts/check_web.py tools
 python3 scripts/check_web.py queue
 python3 scripts/check_web.py cancel
+python3 scripts/check_web.py http
+python3 scripts/check_web.py resume   # после перезапуска web-контейнера, когда уже выполнен `history`
 ```
 
 Проверка всех операций внутри web-контейнера:
@@ -287,7 +347,7 @@ HARNESS_URL=http://127.0.0.1:18081 python3 scripts/check_browser.py
 
 ## Конфигурация модели
 
-Downloader загружает закреплённую ревизию выбранной модели и проверяет SHA256. llama.cpp использует один слот генерации, контекст 8192 токена, четыре CPU-потока и загружает все слои в выбранное Vulkan-устройство.
+Downloader загружает закреплённую ревизию выбранной модели и проверяет SHA256. llama.cpp использует один слот генерации, контекст 8192 токена, четыре CPU-потока и загружает все слои в выбранное Vulkan-устройство (CPU-override убирает устройство и выгрузку слоёв и использует `CPU_THREADS`).
 
 Файл 9B Q4_K_M занимает около 5,7 ГБ, 2B — около 1,3 ГБ, 0.8B — около 0,5 ГБ. Реальное потребление VRAM и скорость зависят от оборудования, размера контекста и длины промпта.
 

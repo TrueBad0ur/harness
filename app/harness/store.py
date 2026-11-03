@@ -119,16 +119,21 @@ class Store:
             return [unpack(r) for r in self.db.execute(
                 'SELECT * FROM events WHERE job_id=? AND id>? ORDER BY id', (job_id, after))]
 
+    def tool_start_counts(self, job_id):
+        with self.lock:
+            return {row['handler']: row['count'] for row in self.db.execute(
+                """SELECT json_extract(data, '$.handler') AS handler, count(*) AS count
+                   FROM events WHERE job_id=? AND kind='tool_start' GROUP BY handler""", (job_id,))}
+
     def profiles(self):
         with self.lock:
             return [unpack(r) for r in self.db.execute('SELECT * FROM profiles ORDER BY rowid')]
 
     def save_profile(self, config, profile_id=None):
+        if profile_id is not None and not isinstance(profile_id, str):
+            raise ValueError('Profile id must be a string')
         profile_id = profile_id or uuid.uuid4().hex[:12]
         with self.lock, self.db:
-            exists = self.db.execute('SELECT 1 FROM profiles WHERE id=?', (profile_id,)).fetchone()
-            if not exists and self.db.execute('SELECT count(*) FROM profiles').fetchone()[0] >= 32:
-                raise ValueError('At most 32 profiles are allowed')
             self.db.execute('INSERT INTO profiles VALUES (?,?) ON CONFLICT(id) DO UPDATE SET config=excluded.config',
                             (profile_id, json.dumps(config, ensure_ascii=False)))
         return dict(id=profile_id, config=config)
@@ -136,6 +141,8 @@ class Store:
     def create_session(self, mode, profile_id):
         if mode not in ['chat', 'agent']:
             raise ValueError('Unknown mode')
+        if not isinstance(profile_id, str):
+            raise KeyError('Record not found')
         sid = uuid.uuid4().hex[:16]
         with self.lock, self.db:
             if self.db.execute('SELECT count(*) FROM sessions').fetchone()[0] >= 200:
@@ -174,13 +181,32 @@ class Store:
         with self.lock:
             return unpack(self.db.execute('SELECT * FROM sessions WHERE id=?', (sid,)).fetchone())
 
-    def session_jobs(self, sid):
+    def session_page(self, sid, limit=None, before=None):
+        """Return (jobs, has_more): the newest `limit` jobs older than `before`, oldest first."""
         with self.lock:
-            jobs = [unpack(r) for r in self.db.execute('SELECT * FROM jobs WHERE session_id=? ORDER BY id', (sid,))]
+            query, params = 'SELECT * FROM jobs WHERE session_id=?', [sid]
+            if before is not None:
+                query, params = query + ' AND id<?', [*params, before]
+            query += ' ORDER BY id DESC'
+            if limit is not None:
+                query, params = query + ' LIMIT ?', [*params, limit + 1]
+            rows = self.db.execute(query, params).fetchall()
+            has_more = limit is not None and len(rows) > limit
+            jobs = [unpack(row) for row in rows[:limit]][::-1]
+            ids = json.dumps([job['id'] for job in jobs])
+            by_id = {job['id']: job for job in jobs}
             for job in jobs:
-                job['events'] = self.events(job['id'])
-                job['approvals'] = self.approvals(job['id'])
-            return jobs
+                job['events'], job['approvals'] = [], []
+            for row in self.db.execute(
+                    'SELECT * FROM events WHERE job_id IN (SELECT value FROM json_each(?)) ORDER BY id', (ids,)):
+                by_id[row['job_id']]['events'].append(unpack(row))
+            for row in self.db.execute(
+                    'SELECT * FROM approvals WHERE job_id IN (SELECT value FROM json_each(?)) ORDER BY id', (ids,)):
+                by_id[row['job_id']]['approvals'].append(unpack(row))
+            return jobs, has_more
+
+    def session_jobs(self, sid):
+        return self.session_page(sid)[0]
 
     def job(self, jid):
         with self.lock:

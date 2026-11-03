@@ -123,8 +123,36 @@ def cancel():
     print('PASS: active streaming generation cancelled')
 
 
+def http():
+    config = profile('Check · curl firewall')
+    config['modules']['firewall'].update(http_allowlist=['wttr.in'], max_http_requests=3)
+    config['modules']['approvals']['always_allow_http_domains'] = []
+    config['tools'] = [dict(name='fetch_url', handler='curl', scope='.', enabled=True,
+                            description='Fetch an HTTP or HTTPS URL. Use method GET and an empty body.')]
+    s = session(config, 'agent')
+    job = submit(s, 'Call fetch_url exactly once with url https://wttr.in/?format=3 method GET and empty body. Then stop.')
+    for _ in range(300):
+        current = api('sessions/' + s['id'])['jobs'][-1]
+        if current['status'] == 'waiting_approval':
+            break
+        if current['status'] not in ['queued', 'running']:
+            raise AssertionError(current['status'])
+        time.sleep(0.2)
+    else:
+        raise AssertionError('Approval was never requested')
+    approval = next(a for a in current['approvals'] if a['status'] == 'pending')
+    assert approval['handler'] == 'curl', approval
+    api(f'approvals/{approval["id"]}', {'decision': 'approved'})
+    result = wait(s['id'], job['id'])
+    assert any(e['kind'] == 'tool_result' and 'Curl exit code: 0' in e['data']['result'] for e in result['events']), result['events']
+    blocked = submit(s, 'Call fetch_url exactly once with url https://example.com/ method GET and empty body. Then stop.')
+    result = wait(s['id'], blocked['id'])
+    assert any(e['kind'] == 'policy_denied' and 'not allowlisted' in e['data']['reason'] for e in result['events']), result['events']
+    print('PASS: curl needed approval, fetched an allowlisted host; non-allowlisted host denied by firewall')
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('check', choices=['history', 'resume', 'tools', 'queue', 'cancel'])
+    parser.add_argument('check', choices=['history', 'resume', 'tools', 'queue', 'cancel', 'http'])
     selected = parser.parse_args().check
     globals()[selected]()
