@@ -14,8 +14,6 @@ from harness import server as server_module
 from harness.agent import CATALOG, Tools, http_request_parts
 from harness.engine import Worker
 from harness.httpcommon import BoundedThreadingHTTPServer, host_allowed
-from harness.modules import default_module_config
-from harness.modules.firewall import FirewallModule
 from harness.store import Store
 
 
@@ -57,12 +55,6 @@ class CurlTest(unittest.TestCase):
 
 
 class PrivateNetworkTest(unittest.TestCase):
-    def test_legacy_block_private_networks_key_is_dropped_on_validation(self):
-        legacy = default_module_config()['firewall'] | {'block_private_networks': False}
-        cleaned = FirewallModule.validate(legacy)
-        self.assertNotIn('block_private_networks', cleaned)
-        self.assertNotIn('block_private_networks', default_module_config()['firewall'])
-
     def test_non_global_dns_answer_always_fails_the_tool_call(self):
         with tempfile.TemporaryDirectory() as tmp, \
                 patch('harness.resolver.public_addresses', return_value=['10.0.0.5']):

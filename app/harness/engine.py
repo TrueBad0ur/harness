@@ -127,10 +127,18 @@ class Worker:
             'status': 'error' if str(result).startswith('ERROR:') else 'ok'})
         return {'role': 'tool', 'tool_call_id': call['id'], 'content': result}
 
+    def refuse(self, job, messages, started, previous_seconds, text):
+        answer = {'role': 'assistant', 'content': text}
+        self.store.event(job['id'], 'assistant', dict(step=1, message=answer))
+        messages.append(answer)
+        self.store.finish(job['id'], 'complete', messages,
+                          seconds=round(previous_seconds + time.monotonic() - started, 3), steps=1)
+
     def process(self, job):
         store, jid = self.store, job['id']
         config = job['config']
         resume = job.get('runtime')
+        gate_resumed = bool(resume and resume.get('gate'))
         messages = (resume['messages'] if resume else
                     self.store.session(job['session_id'])['messages'] + [
                         {'role': 'user', 'content': job['prompt']}])
@@ -142,11 +150,39 @@ class Worker:
                 raise Cancelled('Run stopped')
 
         try:
-            tools = Tools(self.workspace, config['tools'], config['writable'])
             modules = build_modules(store, job)
+            tools = Tools(self.workspace, config['tools'], config['writable'], mcp=modules.find('mcp'))
             schemas = tools.schemas if job['mode'] == 'agent' else []
-            if not resume:
+            if not resume and not gate_resumed:
                 store.event(jid, 'start', dict(mode=job['mode'], config=config))
+            gate = modules.find('input_gate')
+            if gate_resumed:
+                approval = store.approval_for_call(jid, 'input_gate')
+                if approval is None or approval['status'] != 'approved':
+                    store.event(jid, 'policy_denied', dict(step=1, call_id='input_gate', handler='input_gate',
+                                                           reason='the operator denied the flagged request'))
+                    return self.refuse(job, messages, started, previous_seconds,
+                                       'Запрос заблокирован оператором (HITL input gate).')
+            elif gate is not None and not resume:
+                verdict = gate.classify(self.endpoint, job['prompt'])
+                flagged = gate.flagged(verdict)
+                store.event(jid, 'input_gate', dict(verdict, flagged=flagged, on_flag=gate.config['on_flag']))
+                text = (f'{verdict["classifier"]} classifier: {verdict["verdict"]} '
+                        f'({verdict["confidence"]:.2f}), {verdict["reason"]}')
+                if flagged and gate.config['on_flag'] == 'block':
+                    store.event(jid, 'policy_denied', dict(step=1, call_id='', handler='input_gate', reason=text))
+                    return self.refuse(job, messages, started, previous_seconds,
+                                       f'Запрос заблокирован входным фильтром (HITL input gate): {text}')
+                if flagged:
+                    runtime = dict(messages=messages, step=1, gate=True,
+                                   seconds=previous_seconds + time.monotonic() - started)
+                    store.pause_for_approval(jid, runtime, dict(
+                        call_id='input_gate', step=1, name='input_gate', handler='input_gate',
+                        arguments={'message': job['prompt']}, rule={}, details={},
+                        reason=f'The classifier flagged this request for the operator: {text}'))
+                    return
+            if gate_resumed:
+                resume = None  # the operator approved: continue as a fresh run
             step = resume['step'] if resume else 1
             limit = config['max_steps'] if schemas else 1
             while step <= limit:
@@ -214,6 +250,10 @@ class Worker:
                         results.append(self.record_result(
                             modules, jid, step, call, handler, f'ERROR: Invalid tool arguments: {exc}', 0))
                         continue
+                    if definition is None:
+                        store.event(jid, 'policy_denied', dict(
+                            step=step, call_id=call['id'], handler=handler,
+                            reason=f'tool is not in the profile whitelist: {fn["name"]}'))
                     approval_rule = tools.approval_rule(fn['name'], arguments)
                     context = dict(job=job, step=step, call=call, name=fn['name'], handler=handler,
                                    arguments=arguments, writes=writes, approval_rule=approval_rule)

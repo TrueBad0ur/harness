@@ -1,12 +1,22 @@
 """Registry for removable harness runtime modules."""
+from .acl import AclModule
 from .approvals import ApprovalModule
 from .analytics import AnalyticsModule
 from .base import ModulePipeline
+from .destinations import DestinationsModule
 from .firewall import FirewallModule
+from .input_gate import InputGateModule
+from .mcp import McpModule
+from .whitelist import WhitelistModule
 
 
 MODULE_TYPES = {
+    'input_gate': InputGateModule,
     'firewall': FirewallModule,
+    'whitelist': WhitelistModule,
+    'destinations': DestinationsModule,
+    'mcp': McpModule,
+    'acl': AclModule,
     'approvals': ApprovalModule,
     'analytics': AnalyticsModule,
 }
@@ -18,9 +28,23 @@ def default_module_config():
             'enabled': True, 'http_allowlist': [],
             'redact_secrets': True, 'detect_prompt_injection': True,
             'max_tool_calls': 20, 'max_http_requests': 3, 'max_script_runs': 2,
+            'filter_user_input': False, 'block_prompt_injection': False,
         },
-        'approvals': {'enabled': True, 'always_allow_http_domains': [], 'always_allow_actions': []},
+        'approvals': {'enabled': True, 'always_allow_http_domains': [], 'always_allow_actions': [],
+                      'escalate': 'all', 'flag_patterns': [], 'max_escalations': 0},
         'analytics': {'enabled': True},
+        'input_gate': {'enabled': False, 'classifier': 'base', 'on_flag': 'ask'},
+        'whitelist': {'enabled': False, 'task': 'code_review', 'tasks': {
+            'code_review': ['read_file', 'search_text', 'list_files'],
+            'write_tests': ['read_file', 'list_files', 'search_text', 'write_file'],
+            'deploy': ['read_file', 'run_script']}},
+        'destinations': {'enabled': False, 'npm_registries': ['https://registry.npmjs.org'],
+                         'email_domains': ['acme.dev']},
+        'mcp': {'enabled': False, 'server': 'honest', 'allowed_tools': [],
+                'filter_tools_list': False, 'enforce_on_call': False},
+        'acl': {'enabled': False, 'sql_blocklist': False, 'row_level': False, 'session_user': '',
+                'policy': {'dev': ['users', 'orders', 'products', 'logs'],
+                           'staging': ['orders', 'products', 'logs'], 'prod': []}},
     }
 
 

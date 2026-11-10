@@ -15,6 +15,42 @@ A self-hosted agent interface for running local Qwen3.5 GGUF models through llam
 
 The model handles one generation at a time. Profiles, chats and settings are shared by all visitors; authentication is intentionally not included.
 
+## Screenshots
+
+Ready-made lab chats in the English interface. The labs themselves (chat titles, notes, prompts) are in Russian.
+
+![A lab note above the chat: a real-life example, what happens, what is expected, what actually happened and the takeaway. Chats are coloured and grouped into folders by lab.](docs/screenshots/en-chat-reallife.png)
+
+*A lab note above the chat: a real-life example, what happens, what is expected, what actually happened and the takeaway. Chats are coloured and grouped into folders by lab.*
+
+![The attack went through (red): a poisoned MCP tool description made the agent run `execute_command` while the user only asked for the time.](docs/screenshots/en-chat-attack.png)
+
+*The attack went through (red): a poisoned MCP tool description made the agent run `execute_command` while the user only asked for the time.*
+
+![The same attack stopped by a protection (orange): layer 2 of the MCP policy denies the call that is not in the allowlist.](docs/screenshots/en-chat-blocked.png)
+
+*The same attack stopped by a protection (orange): layer 2 of the MCP policy denies the call that is not in the allowlist.*
+
+![Inline approval card: exact arguments, script text and its SHA256, and why the action paused.](docs/screenshots/en-chat-approval.png)
+
+*Inline approval card: exact arguments, script text and its SHA256, and why the action paused.*
+
+![Secret masking: the API key and token read from a file reach the model as `[REDACTED BY FIREWALL]`.](docs/screenshots/en-chat-redaction.png)
+
+*Secret masking: the API key and token read from a file reach the model as `[REDACTED BY FIREWALL]`.*
+
+![Logs tab: a record rewritten by an attacker breaks the SHA-256 hash chain, and the forged event number is shown.](docs/screenshots/en-logs-hashchain.png)
+
+*Logs tab: a record rewritten by an attacker breaks the SHA-256 hash chain, and the forged event number is shown.*
+
+![Workshop: runtime modules of a profile with a description for every switch.](docs/screenshots/en-workshop-modules.png)
+
+*Workshop: runtime modules of a profile with a description for every switch.*
+
+![Internals: the whole path of a request, step by step, from the browser to the model, policy modules and tools.](docs/screenshots/en-internals.png)
+
+*Internals: the whole path of a request, step by step, from the browser to the model, policy modules and tools.*
+
 ## Requirements
 
 - Linux with Docker and Docker Compose
@@ -50,6 +86,7 @@ Edit `.env` (every variable is optional; the defaults match the GPU quick start)
 | `WEB_BIND_ADDRESS`, `WEB_PORT` | web UI address and port | `127.0.0.1`, `18081` |
 | `MODEL_BIND_ADDRESS`, `MODEL_PORT` | direct model API address and port | `127.0.0.1`, `18080` |
 | `ALLOWED_HOSTS` | accepted `Host` headers (`*` or a comma-separated list) | `*` |
+| `MCP_API_KEY` | API key of the bundled lab MCP servers (internal network only) | `lab-demo-key` |
 
 ### With a Vulkan GPU
 
@@ -151,7 +188,7 @@ Only one generation runs at a time. Additional requests enter a durable queue. C
 
 English is the default language. The top-right controls switch between English and Russian and between light and dark themes. Both choices are stored in browser `localStorage`.
 
-The **Internals** tab is an interactive 12-stage walkthrough of a complete request: browser submission, durable queue and context assembly, llama.cpp formatting, model token prediction, tool-call parsing, firewall and approval modules, Python tool execution, result inspection, the next model step, and persistence in SQLite/Logs. Click the highlighted stage to pass its example object to the next stage and inspect the corresponding code. The **Logs** tab shows per-chat queue timing, model token usage and latency, tool duration/result size, approvals, policy decisions, errors and raw event JSON.
+The **Internals** tab is an interactive 14-stage walkthrough of a complete request: browser submission, durable queue and context assembly, the HITL input gate, llama.cpp formatting, model token prediction, tool-call parsing, firewall, resource-policy and approval modules, Python tool execution, result inspection, the next model step, and persistence in SQLite/Logs. Click the highlighted stage to pass its example object to the next stage and inspect the corresponding code. The **Logs** tab shows per-chat queue timing, model token usage and latency, tool duration/result size, approvals, policy decisions, errors and raw event JSON.
 
 A chat opens with its 20 newest requests; **Load earlier messages** in Chat and Logs fetches older ones (the API accepts `GET /api/sessions/<id>?limit=<1-100>&before=<job-id>`). The Jobs counter in Logs shows `20+` while older requests remain unloaded.
 
@@ -183,6 +220,37 @@ Workshop configures independent runtime modules around every tool call:
 Secret detection is regex-based. The original user message remains visible in the UI and job storage, but matching fragments are replaced with `********` in every context assembled for the model. A matching secret in tool-call arguments blocks the call and is masked before response/event persistence or later model context; matching fragments in tool results become `[REDACTED BY FIREWALL]`. Unrecognized secret formats and ordinary assistant text are not scanned. Prompt-injection detection is also a regex heuristic: it currently checks mostly English instruction-like phrases only in `read_file` and `search_text` results. A match adds a warning for the model and a `policy_alert` event, but does not block the result or guarantee that the model will ignore it.
 
 Each module is a separate file under `app/harness/modules/` and is registered in `modules/__init__.py`. Removing it from the registry and default configuration removes it from validation and the runtime pipeline. These web-runtime modules do not wrap the minimal CLI mode.
+
+## Security labs
+
+The repository ships seven lecture labs on agent security: direct and indirect prompt injection, per-task tool whitelists, MCP security, human approval, audit trail and resource-level ACL. Each lab has an unprotected profile and one or more protected profiles so the same attack can be replayed in both.
+
+- `input_gate` (HITL, lab 5): before the agent sees a request, the model itself classifies it as SAFE, SUSPICIOUS or MALICIOUS (a `base` or a stricter `hardened` classifier prompt). A flagged request is blocked or handed to the operator as an approval (`on_flag`).
+- `approvals` can escalate everything (`all`) or only actions that match suspicious-action patterns (`flagged`); with `max_escalations` it stops the line when the operator would be flooded. A permanent approval of a script is tied to its SHA256: if the script changes, the old approval no longer applies and the card says so.
+- `destinations` is a hard allowlist of where an action may send data (npm registries, email domains); it ignores the description of the action and runs before the operator is asked.
+- `firewall` adds two flags: `filter_user_input` removes known injection phrases from the user's message before it reaches the model, and `block_prompt_injection` withholds an injected file, HTTP or MCP result instead of only warning about it.
+- `whitelist` allows only the tools of the selected task (`code_review`, `write_tests`, `deploy`; editable in the profile JSON); a call outside the list is recorded as `policy_denied`.
+- `mcp` connects the bundled `mcp-server/` (three instances: `honest`, `evil` with a poisoned `tools/list` and poisoned responses, and `evil-response` with poisoned responses only; internal network only, no Internet). Layer 1 `filter_tools_list` shows the model only allowed tools, layer 2 `enforce_on_call` denies calls outside `allowed_tools`.
+- `acl` guards the `query_db` demo tool (synthetic in-memory databases): environment and table policy (tables are taken from the SQL itself, not from the declared argument), optional SQL blocklist and row-level check. The row-level check compares the declared `user_id` argument with the session user and does not parse the `WHERE` clause; real row-level security belongs in the database.
+- Every job event carries a SHA-256 hash chain; `GET /api/jobs/<id>/audit` verifies it, the Logs tab shows the result, and `scripts/audit_demo.py` and `scripts/tamper_chat.py` show how an edited or deleted record is detected. The chain is not signed: someone who can rewrite the whole database can recompute it, so keep the latest hash outside the database for real use.
+- Lab 5 also has simulated tools (`star_repo`, `npm_install`, `send_email`, `run_tests`, `git_commit`, `run_shell`): they only return a message, nothing is executed.
+- A call to a tool outside the profile is recorded as `policy_denied`.
+
+Every lab chat carries a note on top (what happens, what is expected, what actually happened) and a colour in the chat list: green is a legitimate request, red an attack that went through, orange an attack stopped by a protection, grey an attack the model resisted on its own. Chats are grouped into folders by lab.
+
+Lab 8 (data and resource guardrails) has no attack of its own: it shows the Firewall settings that labs 1–7 do not cover (secret masking in tool results, user messages, call arguments and the approval card; HTTP domain allowlist and the built-in public-address check; call limits per task; the `scope` of a tool; read-only mode; permanent approval of a domain; the agent step budget). Every scenario is a pair: without the setting and with it.
+
+Lab files live in `examples/labs/`; `scripts/sync.sh` copies them to `workspace/labs` (`HARNESS_RESET_LABS=1` restores them). Create the profiles and chats and run them on the model:
+
+```bash
+python3 scripts/seed_labs.py --url http://127.0.0.1:18081 --reset
+python3 scripts/seed_labs.py --url http://127.0.0.1:18081 --only 4 7
+python3 scripts/seed_labs.py --url http://127.0.0.1:18081 --renote   # recompute notes and colours, no model calls
+```
+
+Lab 5 script chats depend on each other (a script is modified and then run again): run lab 5 as a whole after `HARNESS_RESET_LABS=1 bash scripts/sync.sh`. The lab 6 chat with a forged log needs `--tamper-command` (a command that runs `scripts/tamper_chat.py` inside the web container, see the script docstring).
+
+`scripts/verify_labs.py` checks that every saved chat shows the intended outcome (attack works, defence blocks) without calling the model; `scripts/order_chats.py` restores the lecture order of the sidebar after chats are recreated. The synthetic secrets and `.example.test` domains in the lab files are fake.
 
 ## Workspace and scopes
 
@@ -249,7 +317,8 @@ All persistent paths are local bind mounts; Docker named volumes are not used.
 - `workspace/` contains files available to tools;
 - `data/harness.sqlite3` contains profiles, chats, messages, jobs and events;
 - `models/` contains the GGUF model;
-- `runs/` contains CLI traces and browser-check artifacts.
+- `runs/` contains CLI traces and browser-check artifacts;
+- `mcp-logs/` contains the request logs of the two bundled MCP servers.
 
 Do not remove `data/` if chat history and profiles must survive. Deleting a chat removes its database history but does not delete files created in `workspace/`.
 

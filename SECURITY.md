@@ -4,7 +4,7 @@ Reviewed on 2026-11-03.
 
 ## Dependencies and images
 
-- The application uses only the Python standard library. There is no `requirements.txt` and no third-party Python package. `pip` and its vendored libraries are removed from the runtime image.
+- The harness application uses only the Python standard library. There is no `requirements.txt` and no third-party Python package. The only exception is the separate lab container `mcp-server/` (FastAPI, `mcp`, `pytz`, pinned in `mcp-server/app/requirements.txt`, GPLv3, own `LICENSE`): it has no published port, no Internet access, and its `execute_command` tool is deliberately dangerous. `pip` and its vendored libraries are removed from the runtime image.
 - The web image is the official `python:3.15.2-slim-trixie`, pinned by digest.
 - The model image is `ghcr.io/ggml-org/llama.cpp`, pinned by digest. At review time its digest matched the current `server-vulkan` image.
 - The GGUF model is downloaded from a pinned revision and verified by SHA256.

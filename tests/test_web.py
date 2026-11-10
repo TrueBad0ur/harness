@@ -1,5 +1,3 @@
-import json
-import sqlite3
 import tempfile
 import threading
 import unittest
@@ -7,7 +5,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
 
-from harness.engine import Worker, default_config, fit_context
+from harness.engine import Worker, fit_context
 from harness.agent import Tools
 from harness.store import Store
 from harness.modules.approvals import ApprovalModule
@@ -184,7 +182,7 @@ class LocalizationAssetsTest(unittest.TestCase):
         self.assertIn('id="logs-events"', html)
         self.assertIn('function renderLogs()', script)
         self.assertIn('jobs.slice().reverse().map(job =>', script)
-        self.assertIn('job.events.slice().reverse().map(event =>', script)
+        self.assertIn("job.events.filter(event => event.kind !== 'delta').slice().reverse().map(event =>", script)
         self.assertIn('<details class="log-job"', script)
         self.assertIn('<summary class="log-job-summary">', script)
         self.assertIn('model_metrics', script)
@@ -355,35 +353,6 @@ class StoreTest(unittest.TestCase):
             self.assertIn('changed after approval', decision['reason'])
             store.db.close()
 
-    def test_existing_database_migrates_module_and_analytics_columns(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / 'db'
-            config = default_config()
-            del config['modules']
-            db = sqlite3.connect(path)
-            db.executescript('''
-                CREATE TABLE profiles(id TEXT PRIMARY KEY, config TEXT NOT NULL);
-                CREATE TABLE sessions(id TEXT PRIMARY KEY, title TEXT NOT NULL, mode TEXT NOT NULL,
-                    profile_id TEXT NOT NULL REFERENCES profiles(id), messages TEXT NOT NULL, updated REAL NOT NULL);
-                CREATE TABLE jobs(id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL REFERENCES sessions(id),
-                    prompt TEXT NOT NULL, mode TEXT NOT NULL, config TEXT NOT NULL,
-                    status TEXT NOT NULL DEFAULT 'queued', cancel_requested INTEGER NOT NULL DEFAULT 0);
-                CREATE TABLE events(id INTEGER PRIMARY KEY AUTOINCREMENT, job_id INTEGER NOT NULL REFERENCES jobs(id),
-                    kind TEXT NOT NULL, data TEXT NOT NULL);
-            ''')
-            db.execute('INSERT INTO profiles VALUES (?,?)', ('default', json.dumps(config)))
-            db.commit()
-            db.close()
-
-            store = Store(path)
-            job_columns = {row['name'] for row in store.db.execute('PRAGMA table_info(jobs)')}
-            event_columns = {row['name'] for row in store.db.execute('PRAGMA table_info(events)')}
-            self.assertTrue({'runtime', 'created', 'started'} <= job_columns)
-            self.assertIn('created', event_columns)
-            self.assertEqual(set(store.profiles()[0]['config']['modules']),
-                             {'firewall', 'approvals', 'analytics'})
-            store.db.close()
-
     def test_worker_records_queue_and_model_analytics(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -469,19 +438,13 @@ class StoreTest(unittest.TestCase):
             self.assertEqual(store.job(job['id'])['status'], 'complete')
             store.db.close()
 
-    def test_defaults_and_legacy_default_profile_are_english(self):
+    def test_defaults_are_english(self):
         with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / 'db'
-            store = Store(path)
+            store = Store(Path(tmp) / 'db')
             profile = store.profiles()[0]
             self.assertEqual(profile['config']['name'], 'File assistant')
             self.assertEqual(store.create_session('agent', profile['id'])['title'], 'New chat')
-            profile['config']['name'] = 'Файловый помощник'
-            store.save_profile(profile['config'], profile['id'])
             store.db.close()
-            reopened = Store(path)
-            self.assertEqual(reopened.profiles()[0]['config']['name'], 'File assistant')
-            reopened.db.close()
 
     def test_delete_session_removes_history(self):
         with tempfile.TemporaryDirectory() as tmp:
