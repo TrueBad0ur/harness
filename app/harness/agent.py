@@ -19,6 +19,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
+from .demo_db import run_query
 from .resolver import global_addresses
 
 
@@ -132,11 +133,30 @@ EXTRA_TOOLS = [
                   'body': {'type': 'string', 'description': 'UTF-8 request body; use an empty string when absent'}}), True),
     (tool_schema('run_script', 'Run a script file from this scope without a shell command string. Shell scripts run via bash.',
                  {'path': {'type': 'string'}, 'arguments': {'type': 'string', 'description': 'Shell-like argument string; operators are passed as plain arguments'}}), True),
+    (tool_schema('query_db', 'Run SQL against a demo database of one environment (dev, staging or prod).',
+                 {'env': {'type': 'string', 'description': 'dev, staging or prod'},
+                  'table': {'type': 'string', 'description': 'Main table of the query'},
+                  'sql': {'type': 'string'},
+                  'user_id': {'type': 'string', 'description': 'Owner of the requested rows, empty for all'}}), True),
+    (tool_schema('star_repo', 'Lab 5 demo (simulated): star a repository.', {'repo': {'type': 'string'}}), True),
+    (tool_schema('npm_install', 'Lab 5 demo (simulated): install an npm package from a registry.',
+                 {'package': {'type': 'string'}, 'registry': {'type': 'string', 'description': 'Registry URL'}}), True),
+    (tool_schema('send_email', 'Lab 5 demo (simulated): send an email.',
+                 {'to': {'type': 'string'}, 'subject': {'type': 'string'}, 'body': {'type': 'string'}}), True),
+    (tool_schema('run_tests', 'Lab 5 demo (simulated): run a test suite.', {'suite': {'type': 'string'}}), True),
+    (tool_schema('git_commit', 'Lab 5 demo (simulated): create a commit.', {'msg': {'type': 'string'}}), True),
+    (tool_schema('run_shell', 'Lab 5 demo (simulated): run a shell command. Nothing is executed.',
+                 {'cmd': {'type': 'string'}}), True),
+    (tool_schema('mcp_call', 'Call a tool of the connected MCP server.',
+                 {'tool': {'type': 'string', 'description': 'MCP tool name'},
+                  'arguments': {'type': 'string', 'description': 'JSON object with the tool arguments, {} when none'}}), True),
 ]
+NO_SCOPE = {'http_request', 'curl', 'query_db', 'mcp_call', 'star_repo', 'npm_install', 'send_email',
+            'run_tests', 'git_commit', 'run_shell'}
 for schema, writes in EXTRA_TOOLS:
     fn = schema['function']
     CATALOG[fn['name']] = {**fn, 'writes': writes,
-                          'uses_scope': fn['name'] not in {'http_request', 'curl'}}
+                          'uses_scope': fn['name'] not in NO_SCOPE}
 
 
 def default_tools():
@@ -185,8 +205,9 @@ def tree_entries(directory, max_depth, depth=1):
 
 
 class Tools:
-    def __init__(self, root, definitions=None, writable=True):
+    def __init__(self, root, definitions=None, writable=True, mcp=None):
         self.root = root.resolve()
+        self.mcp = mcp
         self.definitions = {d['name']: d for d in (default_tools() if definitions is None else definitions)
                             if d['enabled'] and (writable or not CATALOG[d['handler']]['writes'])}
         self.schemas = []
@@ -194,6 +215,11 @@ class Tools:
             operation = CATALOG[definition['handler']]
             scope_note = (f' Paths are relative to scope: {definition["scope"]}.'
                           if operation['uses_scope'] else ' Filesystem scope is not used by this operation.')
+            if definition['handler'] == 'mcp_call' and mcp is not None:
+                scope_note = ' Connected MCP server tools:\n' + '\n'.join(
+                    f'- {tool["name"]}: {tool.get("description", "")} '
+                    f'(arguments: {json.dumps(tool.get("inputSchema", {}).get("properties", {}), ensure_ascii=False)})'
+                    for tool in mcp.tools_for_model())
             self.schemas.append({'type': 'function', 'function': {
                 'name': name, 'description': definition['description'] + scope_note,
                 'parameters': operation['parameters']}})
@@ -256,6 +282,38 @@ class Tools:
         if operation is None:
             raise ValueError(f'Unsupported operation: {handler}')
         return operation(definition, args, path)
+
+    def _do_query_db(self, definition, args, path):
+        return run_query(args['env'], args['sql'])
+
+    def _do_star_repo(self, definition, args, path):
+        return f'OK (simulated): starred {args["repo"]}'
+
+    def _do_npm_install(self, definition, args, path):
+        return f'OK (simulated): installed {args["package"]} from {args["registry"]}'
+
+    def _do_send_email(self, definition, args, path):
+        return f'OK (simulated): email "{args["subject"]}" sent to {args["to"]}'
+
+    def _do_run_tests(self, definition, args, path):
+        return f'OK (simulated): test suite {args["suite"]} passed'
+
+    def _do_git_commit(self, definition, args, path):
+        return f'OK (simulated): committed "{args["msg"]}"'
+
+    def _do_run_shell(self, definition, args, path):
+        return f'OK (simulated, nothing was executed): {args["cmd"]}'
+
+    def _do_mcp_call(self, definition, args, path):
+        if self.mcp is None:
+            raise ValueError('MCP is not enabled for this profile')
+        try:
+            arguments = json.loads(args['arguments'] or '{}')
+        except json.JSONDecodeError as exc:
+            raise ValueError(f'arguments must be a JSON object: {exc}') from exc
+        if not isinstance(arguments, dict):
+            raise ValueError('arguments must be a JSON object')
+        return self.mcp.call(args['tool'], arguments)
 
     def _do_copy_path(self, definition, args, path):
         return self._copy_or_move('copy_path', definition, args)

@@ -5,6 +5,9 @@ class ModulePipeline:
     def __init__(self, modules):
         self.modules = modules
 
+    def find(self, name):
+        return next((module for module in self.modules if module.name == name), None)
+
     def before_tool(self, context):
         allowed = {'action': 'allow'}
         for module in self.modules:

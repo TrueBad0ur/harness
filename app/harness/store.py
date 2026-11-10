@@ -1,4 +1,5 @@
 """SQLite state and durable FIFO queue. Only one job can be claimed at a time."""
+import hashlib
 import json
 import sqlite3
 import threading
@@ -13,10 +14,24 @@ def unpack(row):
     if row is None:
         raise KeyError('Record not found')
     result = dict(row)
-    for key in ['config', 'messages', 'data', 'runtime', 'arguments', 'rule', 'details']:
+    for key in ['config', 'messages', 'data', 'runtime', 'arguments', 'rule', 'details', 'brief']:
         if key in result and result[key] is not None:
             result[key] = json.loads(result[key])
     return result
+
+
+def verify_chain(job_id, rows):
+    """rows: events of one job ordered by id. Returns {'ok', 'events', 'violations'}."""
+    violations, prev_hash = [], ''
+    for row in rows:
+        expected = Store.event_hash(job_id, row['kind'], row['data'], row['created'], row['prev_hash'])
+        if row['hash'] != expected:
+            violations.append(dict(event_id=row['id'], kind=row['kind'], reason='hash mismatch: record was modified'))
+        if row['prev_hash'] != prev_hash:
+            violations.append(dict(event_id=row['id'], kind=row['kind'],
+                                   reason='chain break: a previous record was removed or replaced'))
+        prev_hash = row['hash']
+    return dict(ok=not violations, events=len(rows), violations=violations)
 
 
 class Store:
@@ -35,7 +50,7 @@ class Store:
             CREATE TABLE IF NOT EXISTS sessions(
                 id TEXT PRIMARY KEY, title TEXT NOT NULL, mode TEXT NOT NULL,
                 profile_id TEXT NOT NULL REFERENCES profiles(id), messages TEXT NOT NULL,
-                updated REAL NOT NULL);
+                updated REAL NOT NULL, kind TEXT NOT NULL DEFAULT '', brief TEXT NOT NULL DEFAULT '{}');
             CREATE TABLE IF NOT EXISTS jobs(
                 id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL REFERENCES sessions(id),
                 prompt TEXT NOT NULL, mode TEXT NOT NULL, config TEXT NOT NULL,
@@ -43,7 +58,8 @@ class Store:
                 runtime TEXT, created REAL, started REAL);
             CREATE TABLE IF NOT EXISTS events(
                 id INTEGER PRIMARY KEY AUTOINCREMENT, job_id INTEGER NOT NULL REFERENCES jobs(id),
-                kind TEXT NOT NULL, data TEXT NOT NULL, created REAL);
+                kind TEXT NOT NULL, data TEXT NOT NULL, created REAL,
+                prev_hash TEXT NOT NULL DEFAULT '', hash TEXT NOT NULL DEFAULT '');
             CREATE INDEX IF NOT EXISTS events_job ON events(job_id, id);
             CREATE TABLE IF NOT EXISTS approvals(
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -55,47 +71,8 @@ class Store:
             CREATE INDEX IF NOT EXISTS approvals_job ON approvals(job_id, id);
         ''')
         with self.lock, self.db:
-            columns = {row['name'] for row in self.db.execute('PRAGMA table_info(jobs)')}
-            if 'runtime' not in columns:
-                self.db.execute('ALTER TABLE jobs ADD COLUMN runtime TEXT')
-            if 'created' not in columns:
-                self.db.execute('ALTER TABLE jobs ADD COLUMN created REAL')
-            if 'started' not in columns:
-                self.db.execute('ALTER TABLE jobs ADD COLUMN started REAL')
-            event_columns = {row['name'] for row in self.db.execute('PRAGMA table_info(events)')}
-            if 'created' not in event_columns:
-                self.db.execute('ALTER TABLE events ADD COLUMN created REAL')
-            approval_columns = {row['name'] for row in self.db.execute('PRAGMA table_info(approvals)')}
-            if 'rule' not in approval_columns:
-                self.db.execute("ALTER TABLE approvals ADD COLUMN rule TEXT NOT NULL DEFAULT '{}'")
-            if 'details' not in approval_columns:
-                self.db.execute("ALTER TABLE approvals ADD COLUMN details TEXT NOT NULL DEFAULT '{}'")
             if not self.db.execute('SELECT 1 FROM profiles').fetchone():
                 self.db.execute('INSERT INTO profiles VALUES (?,?)', ('default', json.dumps(default_config())))
-            else:
-                defaults = default_config()
-                for profile in self.db.execute('SELECT id,config FROM profiles').fetchall():
-                    config = json.loads(profile['config'])
-                    changed = False
-                    if config.get('name') == 'Файловый помощник':
-                        config['name'] = 'File assistant'
-                        changed = True
-                    if 'modules' not in config:
-                        config['modules'] = defaults['modules']
-                        changed = True
-                    else:
-                        for name, module_config in defaults['modules'].items():
-                            if name not in config['modules']:
-                                config['modules'][name] = module_config
-                                changed = True
-                            else:
-                                for key, default_value in module_config.items():
-                                    if key not in config['modules'][name]:
-                                        config['modules'][name][key] = default_value
-                                        changed = True
-                    if changed:
-                        self.db.execute('UPDATE profiles SET config=? WHERE id=?',
-                                        (json.dumps(config, ensure_ascii=False), profile['id']))
             interrupted = self.db.execute("SELECT id FROM jobs WHERE status='running'").fetchall()
             for row in interrupted:
                 self.db.execute("UPDATE jobs SET status='error' WHERE id=?", (row['id'],))
@@ -103,12 +80,28 @@ class Store:
                 self._event(row['id'], 'done', dict(status='error'))
         path.chmod(0o600)
 
+    @staticmethod
+    def event_hash(job_id, kind, payload, created, prev_hash):
+        """SHA-256 over the event and the previous hash of the same job: a hash chain."""
+        material = json.dumps([job_id, kind, payload, created, prev_hash], ensure_ascii=False)
+        return hashlib.sha256(material.encode('utf-8')).hexdigest()
+
     def _event(self, job_id, kind, data):
         payload = json.dumps(data, ensure_ascii=False)
         if len(payload.encode('utf-8')) > 65536:
             raise ValueError('Event exceeds the 64 KiB storage limit')
-        self.db.execute('INSERT INTO events(job_id,kind,data,created) VALUES (?,?,?,?)',
-                        (job_id, kind, payload, time.time()))
+        last = self.db.execute('SELECT hash FROM events WHERE job_id=? ORDER BY id DESC LIMIT 1',
+                               (job_id,)).fetchone()
+        prev_hash, created = (last['hash'] if last else ''), time.time()
+        self.db.execute('INSERT INTO events(job_id,kind,data,created,prev_hash,hash) VALUES (?,?,?,?,?,?)',
+                        (job_id, kind, payload, created, prev_hash,
+                         self.event_hash(job_id, kind, payload, created, prev_hash)))
+
+    def verify_events(self, job_id):
+        """Recompute the hash chain of one job and report every broken link."""
+        with self.lock:
+            rows = self.db.execute('SELECT * FROM events WHERE job_id=? ORDER BY id', (job_id,)).fetchall()
+        return verify_chain(job_id, [dict(row) for row in rows])
 
     def event(self, job_id, kind, data):
         with self.lock, self.db:
@@ -138,9 +131,24 @@ class Store:
                             (profile_id, json.dumps(config, ensure_ascii=False)))
         return dict(id=profile_id, config=config)
 
-    def create_session(self, mode, profile_id):
+    KINDS = {'', 'legit', 'compromised', 'blocked', 'resisted'}
+
+    @staticmethod
+    def check_brief(brief):
+        keys = {'reallife', 'scenario', 'expected', 'actual', 'lesson'}
+        if not isinstance(brief, dict) or set(brief) - keys or any(
+                not isinstance(value, str) or len(value) > 2000 for value in brief.values()):
+            raise ValueError('brief must be an object with scenario, expected and actual texts')
+        return brief
+
+    def create_session(self, mode, profile_id, title=None, kind='', brief=None):
         if mode not in ['chat', 'agent']:
             raise ValueError('Unknown mode')
+        if title is not None and (not isinstance(title, str) or not 1 <= len(title.strip()) <= 80):
+            raise ValueError('Title must contain 1–80 characters')
+        if kind not in self.KINDS:
+            raise ValueError('Unknown chat kind')
+        brief = self.check_brief(brief or {})
         if not isinstance(profile_id, str):
             raise KeyError('Record not found')
         sid = uuid.uuid4().hex[:16]
@@ -148,14 +156,26 @@ class Store:
             if self.db.execute('SELECT count(*) FROM sessions').fetchone()[0] >= 200:
                 raise ValueError('The 200-chat limit has been reached. Delete old chats.')
             unpack(self.db.execute('SELECT * FROM profiles WHERE id=?', (profile_id,)).fetchone())
-            self.db.execute('INSERT INTO sessions VALUES (?,?,?,?,?,?)',
-                            (sid, 'New chat', mode, profile_id, '[]', time.time()))
+            self.db.execute('INSERT INTO sessions VALUES (?,?,?,?,?,?,?,?)',
+                            (sid, title.strip() if title else 'New chat', mode, profile_id, '[]', time.time(),
+                             kind, json.dumps(brief, ensure_ascii=False)))
         return self.session(sid)
+
+    def set_outcome(self, sid, kind, actual, texts=None):
+        """Record what actually happened in a lab chat: its colour, the factual note and optionally refreshed texts."""
+        if kind not in self.KINDS or not isinstance(actual, str) or len(actual) > 2000:
+            raise ValueError('Invalid outcome')
+        with self.lock, self.db:
+            brief = self.session(sid)['brief']
+            brief.update(self.check_brief(texts or {}))
+            brief['actual'] = actual
+            self.db.execute('UPDATE sessions SET kind=?, brief=? WHERE id=?',
+                            (kind, json.dumps(brief, ensure_ascii=False), sid))
 
     def sessions(self):
         with self.lock:
             return [dict(r) for r in self.db.execute(
-                'SELECT id,title,mode,profile_id,updated FROM sessions ORDER BY updated DESC')]
+                'SELECT id,title,mode,profile_id,updated,kind FROM sessions ORDER BY updated DESC')]
 
     def delete_profile(self, profile_id):
         with self.lock, self.db:
@@ -235,7 +255,7 @@ class Store:
                 (sid, prompt.strip(), session['mode'], json.dumps(profile['config']), time.time()))
             jid = cursor.lastrowid
             self.db.execute('UPDATE sessions SET title=?, updated=? WHERE id=?',
-                            (prompt.strip()[:60] if session['title'] in {'New chat', 'Новый диалог'} else session['title'], time.time(), sid))
+                            (prompt.strip()[:60] if session['title'] == 'New chat' else session['title'], time.time(), sid))
             self._event(jid, 'queued', {})
         return self.job(jid)
 

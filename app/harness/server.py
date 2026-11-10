@@ -154,6 +154,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(dict(session=session, jobs=jobs, has_more=has_more))
             if len(parts) == 4 and parts[:2] == ['api', 'jobs'] and parts[3] == 'stream':
                 return self.stream(int(parts[2]))
+            if len(parts) == 4 and parts[:2] == ['api', 'jobs'] and parts[3] == 'audit':
+                self.store.job(int(parts[2]))
+                return self.send_json(self.store.verify_events(int(parts[2])))
             self.send_json({'error': 'Not found'}, 404)
         except KeyError:
             self.send_json({'error': 'Not found'}, 404)
@@ -223,7 +226,11 @@ class Handler(BaseHTTPRequestHandler):
                 config = validate_config(body['config'], WORKSPACE)
                 return self.send_json(self.store.save_profile(config, body.get('id')))
             if parts == ['api', 'sessions']:
-                return self.send_json(self.store.create_session(body['mode'], body['profile_id']), 201)
+                return self.send_json(self.store.create_session(body['mode'], body['profile_id'], body.get('title'),
+                                                                   body.get('kind', ''), body.get('brief')), 201)
+            if len(parts) == 4 and parts[:2] == ['api', 'sessions'] and parts[3] == 'outcome':
+                self.store.set_outcome(parts[2], body['kind'], body['actual'], body.get('brief'))
+                return self.send_json({'ok': True})
             if len(parts) == 4 and parts[:2] == ['api', 'sessions'] and parts[3] == 'messages':
                 return self.send_json(self.store.submit(parts[2], body['content']), 202)
             if len(parts) == 4 and parts[:2] == ['api', 'jobs'] and parts[3] == 'cancel':

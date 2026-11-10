@@ -13,6 +13,7 @@ class PublicConfigurationTest(unittest.TestCase):
             cwd=ROOT, text=True, capture_output=True, check=True)
         self.assertEqual(result.stdout.splitlines(), [
             '9b\tQwen3.5-9B-Q4_K_M.gguf',
+            'ornith-9b\tornith-1.0-9b-Q4_K_M.gguf',
             '2b\tQwen3.5-2B-Q4_K_M.gguf',
             '0.8b\tQwen3.5-0.8B-Q4_K_M.gguf',
         ])
