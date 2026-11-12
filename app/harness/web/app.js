@@ -152,6 +152,7 @@ const moduleCopy = {
 };
 const logsCopy = {
   en: {tab:'Logs', eyebrow:'OBSERVABILITY / CHAT LOGS', intro:'Every model request, tool call, policy decision and approval for this chat.',
+       allTitle:'All chat logs', allIntro:'Newest jobs from every chat. Load earlier pages to inspect the full history.', showAll:'Show all', showChat:'Selected chat', chat:'Chat',
        empty:'Choose or create a chat to inspect its logs.', jobs:'Jobs', modelCalls:'Model calls', toolCalls:'Tool calls',
        promptTokens:'Prompt tokens', completionTokens:'Completion tokens', totalTime:'Total time', approvals:'Approvals',
        policyEvents:'Policy events', errors:'Errors', rawEvent:'Raw event JSON', runConfig:'Run configuration',
@@ -159,6 +160,7 @@ const logsCopy = {
        chainChecking:'verifying hash chain…', chainOk:'hash chain verified', chainBad:'TAMPERING DETECTED', chainEvents:'events',
        blocked:'Blocked by policy', deltaHidden:'stream chunks hidden', alerts:'Alerts and redactions'},
   ru: {tab:'Логи', eyebrow:'НАБЛЮДАЕМОСТЬ / ЛОГИ ДИАЛОГА', intro:'Все запросы к модели, вызовы инструментов, решения policy и подтверждения этого диалога.',
+       allTitle:'Логи всех диалогов', allIntro:'Последние задачи из всех диалогов. Загружай предыдущие страницы, чтобы просмотреть всю историю.', showAll:'Показать все', showChat:'Выбранный диалог', chat:'Диалог',
        empty:'Выбери или создай диалог, чтобы посмотреть его логи.', jobs:'Задачи', modelCalls:'Вызовы модели', toolCalls:'Tool calls',
        promptTokens:'Токены промпта', completionTokens:'Токены ответа', totalTime:'Общее время', approvals:'Подтверждения',
        policyEvents:'События policy', errors:'Ошибки', rawEvent:'Полный JSON события', runConfig:'Конфигурация запуска',
@@ -301,7 +303,8 @@ const $ = selector => document.querySelector(selector);
 const h = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const clone = value => JSON.parse(JSON.stringify(value));
 let state = {profiles: [], sessions: [], catalog: {}, directories: [], queue: []};
-let session = null, jobs = [], hasMore = false, source = null, streamJob = null, draft = null, draftId = null, loading = false;
+let session = null, jobs = [], hasMore = false, allJobs = [], allHasMore = false, allLogSummary = null, logsAll = false;
+let source = null, streamJob = null, draft = null, draftId = null, loading = false;
 let selection = 0;
 const terminal = status => !['queued', 'running', 'waiting_approval'].includes(status);
 
@@ -385,7 +388,10 @@ function profileLabel(id) { return `${t('profile').toLowerCase()} ${profileName(
 function sessionTitle(title) {
   return ['New chat', 'Новый диалог'].includes(title) ? (language === 'ru' ? 'Новый диалог' : 'New chat') : title;
 }
-function showEarlier() { for (const button of document.querySelectorAll('.load-earlier')) button.hidden = !hasMore; }
+function showEarlier() {
+  $('#chat-load-earlier').hidden = !hasMore;
+  $('#logs-load-earlier').hidden = logsAll ? !allHasMore : !hasMore;
+}
 async function loadEarlier() {
   if (!session || !jobs.length) return;
   const ticket = selection, feed = $('#feed'), before = feed.scrollHeight;
@@ -394,6 +400,20 @@ async function loadEarlier() {
   jobs = [...data.jobs, ...jobs]; hasMore = data.has_more;
   renderChat(); renderLogs();
   feed.scrollTop += feed.scrollHeight - before;
+}
+async function loadAllLogs(reset = false) {
+  const path = reset || !allJobs.length ? 'jobs?limit=20' : `jobs?limit=20&before=${allJobs[0].id}`;
+  const data = await api(path);
+  allJobs = reset ? data.jobs : [...data.jobs, ...allJobs];
+  allHasMore = data.has_more;
+  allLogSummary = data.summary;
+  renderLogs();
+}
+async function toggleAllLogs(enabled, updateUrl = true) {
+  logsAll = enabled;
+  if (logsAll) await loadAllLogs(true);
+  renderLogs();
+  if (updateUrl) navigate(logsAll ? '/logs' : session ? `/logs/${encodeURIComponent(session.id)}` : '/logs');
 }
 function activeJob() { return jobs.find(job => !terminal(job.status)); }
 
@@ -473,6 +493,11 @@ async function applyRoute() {
   catch { parts = []; }
   if (parts[0] === 'internals' && parts.length === 1) return setTab('internals', false);
   if (parts[0] === 'logs' && parts.length <= 2) {
+    if (parts.length === 1) {
+      setTab('logs', false);
+      await toggleAllLogs(true, false);
+      return navigate('/logs', true);
+    }
     const target = state.sessions.find(item => item.id === parts[1]) || state.sessions[0];
     if (target) {
       await selectSession(target.id, false, 'logs');
@@ -538,30 +563,37 @@ function pretty(args) { try { return JSON.stringify(JSON.parse(args), null, 2); 
 function renderLogs() {
   showEarlier();
   const copy = logsCopy[language], eventsRoot = $('#logs-events');
-  $('#logs-title').textContent = session ? sessionTitle(session.title) : copy.tab;
-  if (!session) {
+  const visibleJobs = logsAll ? allJobs : jobs;
+  const visibleHasMore = logsAll ? allHasMore : hasMore;
+  $('#logs-title').textContent = logsAll ? copy.allTitle : session ? sessionTitle(session.title) : copy.tab;
+  $('#logs-intro').textContent = logsAll ? copy.allIntro : copy.intro;
+  $('#logs-scope-toggle').textContent = logsAll ? copy.showChat : copy.showAll;
+  $('#logs-scope-toggle').hidden = logsAll && !session;
+  if (!logsAll && !session) {
     $('#logs-summary').innerHTML = '';
     eventsRoot.innerHTML = `<div class="logs-empty">${h(copy.empty)}</div>`;
     return;
   }
-  const events = jobs.flatMap(job => job.events.map(event => ({job, event})));
+  const events = visibleJobs.flatMap(job => job.events.map(event => ({job, event})));
   const model = events.filter(item => item.event.kind === 'model_metrics');
   const tools = events.filter(item => item.event.kind === 'tool_metrics');
   const sum = (items, key) => items.reduce((total, item) => total + (Number(item.event.data[key]) || 0), 0);
   const done = events.filter(item => item.event.kind === 'done');
+  const summary = logsAll ? allLogSummary : null;
   const cards = [
-    [copy.jobs, hasMore ? jobs.length + '+' : jobs.length], [copy.modelCalls, model.length], [copy.toolCalls, tools.length],
-    [copy.promptTokens, sum(model, 'prompt_tokens').toLocaleString(language)],
-    [copy.completionTokens, sum(model, 'completion_tokens').toLocaleString(language)],
-    [copy.totalTime, `${sum(done, 'seconds').toFixed(2)} s`],
-    [copy.approvals, events.filter(item => item.event.kind === 'approval_requested').length],
-    [copy.blocked, events.filter(item => item.event.kind === 'policy_denied').length],
-    [copy.alerts, events.filter(item => ['policy_alert', 'policy_redaction'].includes(item.event.kind)).length],
-    [copy.errors, events.filter(item => item.event.kind === 'error').length]
+    [copy.jobs, summary?.jobs ?? (visibleHasMore ? visibleJobs.length + '+' : visibleJobs.length)],
+    [copy.modelCalls, summary?.model_calls ?? model.length], [copy.toolCalls, summary?.tool_calls ?? tools.length],
+    [copy.promptTokens, Number(summary?.prompt_tokens ?? sum(model, 'prompt_tokens')).toLocaleString(language)],
+    [copy.completionTokens, Number(summary?.completion_tokens ?? sum(model, 'completion_tokens')).toLocaleString(language)],
+    [copy.totalTime, `${Number(summary?.total_seconds ?? sum(done, 'seconds')).toFixed(2)} s`],
+    [copy.approvals, summary?.approvals ?? events.filter(item => item.event.kind === 'approval_requested').length],
+    [copy.blocked, summary?.blocked ?? events.filter(item => item.event.kind === 'policy_denied').length],
+    [copy.alerts, summary?.alerts ?? events.filter(item => ['policy_alert', 'policy_redaction'].includes(item.event.kind)).length],
+    [copy.errors, summary?.errors ?? events.filter(item => item.event.kind === 'error').length]
   ];
   $('#logs-summary').innerHTML = cards.map(([label, value]) => `<div class="log-stat"><span>${h(label)}</span><strong>${h(value)}</strong></div>`).join('');
   const opened = new Set([...eventsRoot.querySelectorAll('details[open]')].map(node => node.dataset.key));
-  eventsRoot.innerHTML = jobs.slice().reverse().map(job => {
+  eventsRoot.innerHTML = visibleJobs.slice().reverse().map(job => {
     const queue = job.events.find(event => event.kind === 'claimed')?.data.queue_seconds;
     const duration = job.events.find(event => event.kind === 'done')?.data.seconds;
     const meta = [queue !== undefined ? `${copy.queueTime}: ${Number(queue).toFixed(3)} s` : '', duration !== undefined ? `${copy.duration}: ${Number(duration).toFixed(3)} s` : ''].filter(Boolean).join(' · ');
@@ -584,10 +616,12 @@ function renderLogs() {
         event.kind === 'error' ? data.message : '';
       return `<details class="log-event log-${h(event.kind.split('_')[0])} log-${h(event.kind)}" data-key="log-${job.id}-${event.id}"><summary><time>${h(stamp)}</time><code>${h(event.kind)}</code><span>${h(detail)}</span></summary><div class="log-raw-label">${h(copy.rawEvent)}</div><pre>${h(JSON.stringify({id:event.id, job_id:job.id, kind:event.kind, created:event.created, prev_hash:event.prev_hash, hash:event.hash, data:event.data}, null, 2))}</pre></details>`;
     }).join('') || `<div class="logs-empty">${h(copy.noEvents)}</div>`;
-    return `<details class="log-job" data-key="job-${job.id}"><summary class="log-job-summary"><div><span>JOB #${job.id} · ${h(job.status)}</span><h2>${h(job.prompt)}</h2></div><small>${h(meta)}${streamed ? ` · ${streamed} ${h(copy.deltaHidden)}` : ''}<br><b class="log-audit" data-audit-job="${job.id}">${h(auditText(job, copy))}</b></small></summary><details class="log-config" data-key="config-${job.id}"><summary>${h(copy.runConfig)}</summary><pre>${h(JSON.stringify(job.config, null, 2))}</pre></details>${rows}</details>`;
+    const chat = state.sessions.find(item => item.id === job.session_id);
+    const chatLabel = logsAll && chat ? `<span class="log-chat-label">${h(copy.chat)}: ${h(sessionTitle(chat.title))}</span>` : '';
+    return `<details class="log-job" data-key="job-${job.id}"><summary class="log-job-summary"><div><span>JOB #${job.id} · ${h(job.status)}</span>${chatLabel}<h2>${h(job.prompt)}</h2></div><small>${h(meta)}${streamed ? ` · ${streamed} ${h(copy.deltaHidden)}` : ''}<br><b class="log-audit" data-audit-job="${job.id}">${h(auditText(job, copy))}</b></small></summary><details class="log-config" data-key="config-${job.id}"><summary>${h(copy.runConfig)}</summary><pre>${h(JSON.stringify(job.config, null, 2))}</pre></details>${rows}</details>`;
   }).join('');
   for (const detail of eventsRoot.querySelectorAll('details')) if (opened.has(detail.dataset.key)) detail.open = true;
-  for (const job of jobs) loadAudit(job);
+  for (const job of visibleJobs) loadAudit(job);
 }
 const auditCache = new Map();
 function auditKey(job) { return `${job.id}:${job.events.length}`; }
@@ -723,6 +757,7 @@ async function selectSession(id, updateUrl = true, target = 'chat') {
   const data = await api('sessions/' + id);
   if (ticket !== selection) return;
   session = data.session; jobs = data.jobs; hasMore = data.has_more;
+  if (target === 'logs') logsAll = false;
   localStorage.setItem('harness-session', id);
   setTab(target, false); renderSidebar(); renderChat(); renderLogs();
   if (updateUrl) navigate(target === 'logs' ? `/logs/${encodeURIComponent(session.id)}` : `/chat/${encodeURIComponent(session.id)}`);
@@ -841,7 +876,8 @@ $('#new-chat').onclick = () => createSession().catch(error => notify(error.messa
 $('#chat-tab').onclick = () => setTab('chat');
 $('#editor-tab').onclick = () => setTab('editor');
 $('#internals-tab').onclick = () => setTab('internals');
-$('#logs-tab').onclick = () => setTab('logs');
+$('#logs-tab').onclick = () => { logsAll = false; setTab('logs'); };
+$('#logs-scope-toggle').onclick = () => toggleAllLogs(!logsAll).catch(error => notify(error.message, true));
 $('#internals-reset').onclick = resetInternals;
 $('#internals-pipeline').onclick = event => {
   const stage = event.target.closest('[data-internal-step]');
@@ -887,9 +923,13 @@ $('#sessions').onclick = async event => {
     return;
   }
   const button = event.target.closest('[data-session]');
-  if (button) selectSession(button.dataset.session).catch(error => notify(error.message, true));
+  if (button) {
+    const target = $('#logs-view').classList.contains('hidden') ? 'chat' : 'logs';
+    selectSession(button.dataset.session, true, target).catch(error => notify(error.message, true));
+  }
 };
-for (const button of document.querySelectorAll('.load-earlier')) button.onclick = () => loadEarlier().catch(error => notify(error.message, true));
+$('#chat-load-earlier').onclick = () => loadEarlier().catch(error => notify(error.message, true));
+$('#logs-load-earlier').onclick = () => (logsAll ? loadAllLogs() : loadEarlier()).catch(error => notify(error.message, true));
 $('#feed').onclick = async event => {
   const approval = event.target.closest('[data-approval]');
   if (approval) {

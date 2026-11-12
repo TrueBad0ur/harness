@@ -1657,7 +1657,11 @@ code{
 }
 .logs-heading{
   max-width:1220px;
-  margin:0 auto 22px
+  margin:0 auto 22px;
+  display:flex;
+  align-items:flex-start;
+  justify-content:space-between;
+  gap:20px
 }
 .logs-heading h1{
   margin:5px 0 7px
@@ -1714,6 +1718,12 @@ code{
 }
 .log-job[open]>.log-job-summary{
   border-bottom:1px solid var(--line)
+}
+.log-chat-label{
+  display:block;
+  margin-top:4px;
+  color:var(--muted);
+  font:600 10px ui-monospace,monospace
 }
 .log-job-summary:hover{
   background:var(--panel2)

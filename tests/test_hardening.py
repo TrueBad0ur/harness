@@ -106,6 +106,32 @@ class ThreadExhaustionTest(unittest.TestCase):
 
 
 class SessionPaginationTest(unittest.TestCase):
+    def test_global_pages_include_jobs_from_every_chat(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = Store(Path(tmp) / 'db')
+            profile_id = store.profiles()[0]['id']
+            first = store.create_session('agent', profile_id)
+            second = store.create_session('agent', profile_id)
+            ids = []
+            for session, prompt in [(first, 'first'), (second, 'second'), (first, 'third')]:
+                job = store.submit(session['id'], prompt)
+                store.event(job['id'], 'tool_start', {'handler': 'curl'})
+                store.event(job['id'], 'tool_metrics', {'handler': 'curl', 'seconds': 0.1})
+                store.cancel(job['id'])
+                ids.append(job['id'])
+
+            jobs, more = store.jobs_page(2)
+            self.assertEqual([job['id'] for job in jobs], ids[1:])
+            self.assertEqual({job['session_id'] for job in jobs}, {first['id'], second['id']})
+            self.assertTrue(more)
+            older, more = store.jobs_page(2, before=jobs[0]['id'])
+            self.assertEqual([job['id'] for job in older], ids[:1])
+            self.assertFalse(more)
+            self.assertTrue(all(job['events'] for job in jobs + older))
+            summary = store.log_summary()
+            self.assertEqual(summary['jobs'], 3)
+            self.assertEqual(summary['tool_calls'], 3)
+
     def test_pages_are_newest_first_windowed_and_carry_their_own_events_and_approvals(self):
         with tempfile.TemporaryDirectory() as tmp:
             store = Store(Path(tmp) / 'db')
@@ -155,6 +181,13 @@ class SessionPaginationTest(unittest.TestCase):
             self.assertEqual(len(get('?limit=0')[1]['jobs']), 1)
             self.assertEqual(len(get('')[1]['jobs']), 3)
             self.assertEqual(get('?limit=abc')[0], 400)
+
+            connection = http.client.HTTPConnection('127.0.0.1', server.server_port, timeout=5)
+            connection.request('GET', '/api/jobs?limit=2')
+            response = connection.getresponse()
+            global_page = json.loads(response.read())
+            self.assertEqual((response.status, len(global_page['jobs']), global_page['has_more']), (200, 2, True))
+            self.assertEqual(global_page['summary']['jobs'], 3)
 
 
 class ApiRobustnessTest(unittest.TestCase):
