@@ -40,7 +40,7 @@
     <section id="chat-view" class="view">
       <div class="chat-heading"><div><div class="eyebrow">EXPERIMENT / PLAYGROUND</div><h1 id="chat-title">Break an agent into actions</h1></div><button id="profile-shortcut" class="outline small" data-i18n="configureHarness">Configure harness ↗</button></div>
       <div id="context-bar" class="context-bar"><span id="mode-label">Choose a profile and start a chat</span><span id="context-label">Context: up to 8,192 tokens</span><progress id="context-progress" value="0" max="8192" aria-label="Context usage" data-i18n-aria-label="contextUsage"></progress></div>
-      <button type="button" class="outline small load-earlier" hidden data-i18n="loadEarlier">Load earlier messages</button>
+      <button type="button" id="chat-load-earlier" class="outline small load-earlier" hidden data-i18n="loadEarlier">Load earlier messages</button>
       <div id="feed" class="feed" aria-label="Conversation" data-i18n-aria-label="conversation"></div>
       <div class="composer-area">
         <form id="composer">
@@ -78,10 +78,11 @@
     </section>
     <section id="logs-view" class="view hidden">
       <div class="logs-heading">
-        <div><div class="eyebrow" data-logs-copy="eyebrow">OBSERVABILITY / CHAT LOGS</div><h1 id="logs-title">Chat logs</h1><p class="muted" data-logs-copy="intro">Every model request, tool call, policy decision and approval for this chat.</p></div>
+        <div><div class="eyebrow" data-logs-copy="eyebrow">OBSERVABILITY / CHAT LOGS</div><h1 id="logs-title">Chat logs</h1><p id="logs-intro" class="muted">Every model request, tool call, policy decision and approval for this chat.</p></div>
+        <button type="button" id="logs-scope-toggle" class="outline small">Show all</button>
       </div>
       <div id="logs-summary" class="logs-summary"></div>
-      <button type="button" class="outline small load-earlier" hidden data-i18n="loadEarlier">Load earlier messages</button>
+      <button type="button" id="logs-load-earlier" class="outline small load-earlier" hidden data-i18n="loadEarlier">Load earlier messages</button>
       <div id="logs-events" class="logs-events"></div>
     </section>
   </main>

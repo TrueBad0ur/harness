@@ -145,6 +145,12 @@ class Handler(BaseHTTPRequestHandler):
                             pending.append(entry.path)
                 return self.send_json(dict(profiles=self.store.profiles(), sessions=self.store.sessions(),
                                            queue=self.store.queue(), catalog=CATALOG, directories=directories))
+            if parts == ['api', 'jobs']:
+                query = parse_qs(urlsplit(self.path).query)
+                limit = min(max(int(query.get('limit', ['20'])[0]), 1), 100)
+                before = int(query['before'][0]) if 'before' in query else None
+                jobs, has_more = self.store.jobs_page(limit, before)
+                return self.send_json(dict(jobs=jobs, has_more=has_more, summary=self.store.log_summary()))
             if len(parts) == 3 and parts[:2] == ['api', 'sessions']:
                 query = parse_qs(urlsplit(self.path).query)
                 limit = min(max(int(query.get('limit', ['20'])[0]), 1), 100)

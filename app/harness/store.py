@@ -203,10 +203,38 @@ class Store:
 
     def session_page(self, sid, limit=None, before=None):
         """Return (jobs, has_more): the newest `limit` jobs older than `before`, oldest first."""
+        return self._jobs_page('session_id=?', [sid], limit, before)
+
+    def jobs_page(self, limit=20, before=None):
+        """Return jobs across every chat, newest window first and oldest-to-newest within it."""
+        return self._jobs_page('', [], limit, before)
+
+    def log_summary(self):
         with self.lock:
-            query, params = 'SELECT * FROM jobs WHERE session_id=?', [sid]
+            jobs = self.db.execute('SELECT count(*) FROM jobs').fetchone()[0]
+            row = self.db.execute("""
+                SELECT
+                    coalesce(sum(kind='model_metrics'), 0) AS model_calls,
+                    coalesce(sum(kind='tool_metrics'), 0) AS tool_calls,
+                    coalesce(sum(CASE WHEN kind='model_metrics' THEN json_extract(data, '$.prompt_tokens') ELSE 0 END), 0) AS prompt_tokens,
+                    coalesce(sum(CASE WHEN kind='model_metrics' THEN json_extract(data, '$.completion_tokens') ELSE 0 END), 0) AS completion_tokens,
+                    coalesce(sum(CASE WHEN kind='done' THEN json_extract(data, '$.seconds') ELSE 0 END), 0) AS total_seconds,
+                    coalesce(sum(kind='approval_requested'), 0) AS approvals,
+                    coalesce(sum(kind='policy_denied'), 0) AS blocked,
+                    coalesce(sum(kind IN ('policy_alert','policy_redaction')), 0) AS alerts,
+                    coalesce(sum(kind='error'), 0) AS errors
+                FROM events
+            """).fetchone()
+            return dict(jobs=jobs, **dict(row))
+
+    def _jobs_page(self, where, params, limit, before):
+        with self.lock:
+            query = 'SELECT * FROM jobs'
+            if where:
+                query += ' WHERE ' + where
             if before is not None:
-                query, params = query + ' AND id<?', [*params, before]
+                query += (' AND ' if where else ' WHERE ') + 'id<?'
+                params = [*params, before]
             query += ' ORDER BY id DESC'
             if limit is not None:
                 query, params = query + ' LIMIT ?', [*params, limit + 1]
