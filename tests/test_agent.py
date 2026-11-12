@@ -1,9 +1,12 @@
+import io
+import json
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from harness.agent import Tools, run_agent
+from harness.agent import Tools, complete, run_agent
+from harness.engine import token_count
 
 
 class ToolsTest(unittest.TestCase):
@@ -34,6 +37,24 @@ class ToolsTest(unittest.TestCase):
 
 
 class LoopTest(unittest.TestCase):
+    def test_complete_uses_configured_model_id(self):
+        response = io.BytesIO(json.dumps({'choices': [{'finish_reason': 'stop', 'message': {
+            'role': 'assistant', 'content': 'ok'}}]}).encode())
+        with patch('urllib.request.urlopen', return_value=response) as urlopen:
+            self.assertEqual(complete('http://model/v1', [{'role': 'user', 'content': 'hi'}],
+                                      tools=[], settings={'model_connection': {'model': 'qwen-custom'},
+                                                          '_api_key': 'test-token'})['content'], 'ok')
+        payload = json.loads(urlopen.call_args.args[0].data)
+        self.assertEqual(payload['model'], 'qwen-custom')
+        self.assertEqual(urlopen.call_args.args[0].headers['Authorization'], 'Bearer test-token')
+
+    def test_token_count_uses_bearer_auth_for_template_and_tokenize(self):
+        responses = [io.BytesIO(b'{"prompt":"hello"}'), io.BytesIO(b'{"tokens":[1,2]}')]
+        with patch('urllib.request.urlopen', side_effect=responses) as urlopen:
+            self.assertEqual(token_count('http://model/v1', [{'role': 'user', 'content': 'hi'}], [], 'test-token'), 2)
+        self.assertEqual([call.args[0].headers['Authorization'] for call in urlopen.call_args_list],
+                         ['Bearer test-token', 'Bearer test-token'])
+
     def test_tool_result_returns_to_model(self):
         responses = [
             {'role': 'assistant', 'content': None, 'tool_calls': [

@@ -169,6 +169,23 @@ const logsCopy = {
        blocked:'Заблокировано policy', deltaHidden:'чанков стрима скрыто', alerts:'Предупреждения и редакции'}
 };
 
+const modelCopy = {
+  en: {endpoint:'Endpoint', modelId:'Model ID', api:'API', auth:'Authentication', configure:'Configure connection', eyebrow:'MODEL CONNECTION',
+       title:'Connect an OpenAI-compatible model', intro:'The address is reached from the web container. Use a Docker service name or an address reachable from that container.',
+       displayName:'Display name', baseUrl:'OpenAI-compatible base URL', baseUrlHint:'Use the API base, not /chat/completions. The server will test /models.',
+       modelHint:'This exact value is sent in the model field of every request.', apiKey:'API key / Bearer token', apiKeyHint:'Leave blank to keep the saved key. It is never returned to the browser after saving.', clearKey:'Remove the saved API key', keySaved:'Saved key — leave blank to keep', bearer:'Bearer token saved', noAuth:'No API key', test:'Test connection', save:'Save connection',
+       security:'Shared setting: anyone who can open this unauthenticated UI can replace or remove the connection. The key is stored in the protected SQLite file and is never returned to the browser.',
+       local:'BUNDLED', external:'EXTERNAL', testing:'Testing…', saving:'Saving…', connected:'Connected', saved:'Model connection saved.',
+       unavailable:'Unavailable', available:'available models', latency:'ms', file:'file', device:'device', context:'context'},
+  ru: {endpoint:'Адрес', modelId:'ID модели', api:'API', auth:'Авторизация', configure:'Настроить подключение', eyebrow:'ПОДКЛЮЧЕНИЕ МОДЕЛИ',
+       title:'Подключение OpenAI-совместимой модели', intro:'Адрес открывается из web-контейнера. Используй имя Docker-сервиса или адрес, доступный из этого контейнера.',
+       displayName:'Название в интерфейсе', baseUrl:'Базовый OpenAI-совместимый URL', baseUrlHint:'Укажи базовый API URL, не /chat/completions. Сервер проверит /models.',
+       modelHint:'Это точное значение отправляется в поле model каждого запроса.', apiKey:'API key / Bearer token', apiKeyHint:'Оставь пустым, чтобы сохранить текущий ключ. После сохранения ключ никогда не возвращается в браузер.', clearKey:'Удалить сохранённый API key', keySaved:'Ключ сохранён — оставь пустым', bearer:'Bearer token сохранён', noAuth:'Без API key', test:'Проверить подключение', save:'Сохранить подключение',
+       security:'Общая настройка: любой, кто открыл этот интерфейс без авторизации, может заменить или удалить подключение. Ключ хранится в защищённом файле SQLite и никогда не возвращается в браузер.',
+       local:'ВСТРОЕННАЯ', external:'ВНЕШНЯЯ', testing:'Проверяю…', saving:'Сохраняю…', connected:'Подключено', saved:'Подключение модели сохранено.',
+       unavailable:'Недоступно', available:'доступных моделей', latency:'мс', file:'файл', device:'устройство', context:'контекст'}
+};
+
 const internalsSteps = [
   {
     actor:{en:'BROWSER',ru:'БРАУЗЕР'}, title:{en:'1. Submit a job',ru:'1. Создание job'},
@@ -305,7 +322,7 @@ const clone = value => JSON.parse(JSON.stringify(value));
 let state = {profiles: [], sessions: [], catalog: {}, directories: [], queue: []};
 let session = null, jobs = [], hasMore = false, allJobs = [], allHasMore = false, allLogSummary = null, logsAll = false;
 let source = null, streamJob = null, draft = null, draftId = null, loading = false;
-let selection = 0;
+let selection = 0, modelInfo = null;
 const terminal = status => !['queued', 'running', 'waiting_approval'].includes(status);
 
 function updateThemeControl() {
@@ -324,11 +341,13 @@ function applyLanguage() {
   for (const node of document.querySelectorAll('[data-i18n-aria-label]')) node.setAttribute('aria-label', t(node.dataset.i18nAriaLabel));
   for (const node of document.querySelectorAll('[data-module-copy]')) node.textContent = moduleCopy[language][node.dataset.moduleCopy];
   for (const node of document.querySelectorAll('[data-logs-copy]')) node.textContent = logsCopy[language][node.dataset.logsCopy];
+  for (const node of document.querySelectorAll('[data-model-copy]')) node.textContent = modelCopy[language][node.dataset.modelCopy];
   const button = $('#language-toggle');
   button.textContent = language === 'en' ? 'RU' : 'EN';
   button.setAttribute('aria-label', t('switchLanguage')); button.title = t('switchLanguage');
   updateThemeControl();
   renderInternals();
+  if (modelInfo) renderModel(modelInfo);
 }
 
 async function api(path, body, method) {
@@ -898,6 +917,41 @@ $('#theme-toggle').onclick = () => {
   localStorage.setItem('harness-theme', theme);
   updateThemeControl();
 };
+$('#model-settings-open').onclick = async () => {
+  if (!modelInfo) await modelStatus();
+  if (!modelInfo) return;
+  $('#model-display-name').value = modelInfo.name;
+  $('#model-base-url').value = modelInfo.endpoint;
+  $('#model-model-id').value = modelInfo.model;
+  $('#model-api-key').value = '';
+  $('#model-api-key').placeholder = modelInfo.api_key_set ? modelCopy[language].keySaved : '';
+  $('#model-clear-api-key').checked = false;
+  showModelResult(modelInfo);
+  $('#model-dialog').showModal();
+};
+$('#model-dialog-close').onclick = () => $('#model-dialog').close();
+$('#model-dialog').onclick = event => { if (event.target === $('#model-dialog')) $('#model-dialog').close(); };
+$('#model-api-key').oninput = () => { if ($('#model-api-key').value) $('#model-clear-api-key').checked = false; };
+$('#model-clear-api-key').onchange = () => { if ($('#model-clear-api-key').checked) $('#model-api-key').value = ''; };
+$('#model-test').onclick = async () => {
+  const button = $('#model-test'); button.disabled = true;
+  $('#model-test-status').className = 'model-test-status muted';
+  $('#model-test-status').textContent = modelCopy[language].testing;
+  try { showModelResult(await api('model/test', modelFormValue())); }
+  catch (error) { showModelError(error.message); }
+  finally { button.disabled = false; }
+};
+$('#model-connection-form').onsubmit = async event => {
+  event.preventDefault();
+  const button = $('#model-save'); button.disabled = true;
+  $('#model-test-status').textContent = modelCopy[language].saving;
+  try {
+    modelInfo = await api('model', modelFormValue());
+    renderModel(modelInfo); showModelResult(modelInfo); notify(modelCopy[language].saved);
+    if (modelInfo.ready) $('#model-dialog').close();
+  } catch (error) { showModelError(error.message); }
+  finally { button.disabled = false; }
+};
 $('#stop').onclick = async () => {
   const job = activeJob();
   if (!job) return;
@@ -1040,13 +1094,43 @@ $('#delete-profile').onclick = async () => {
     notify(t('profileDeleted'));
   } catch (error) { notify(error.message, true); }
 };
+function modelFormValue() {
+  return {name: $('#model-display-name').value, endpoint: $('#model-base-url').value,
+          model: $('#model-model-id').value, api_key: $('#model-api-key').value,
+          clear_api_key: $('#model-clear-api-key').checked};
+}
+function showModelError(message) {
+  const node = $('#model-test-status'); node.className = 'model-test-status error'; node.textContent = message;
+}
+function showModelResult(model) {
+  const copy = modelCopy[language], node = $('#model-test-status');
+  node.className = `model-test-status ${model.ready ? 'ready' : 'error'}`;
+  node.textContent = model.ready
+    ? `${copy.connected} · ${model.latency_ms} ${copy.latency} · ${model.available_models.length} ${copy.available}`
+    : `${copy.unavailable}: ${model.error || '—'}`;
+  $('#model-ids').innerHTML = (model.available_models || []).map(id => `<option value="${h(id)}"></option>`).join('');
+}
+function renderModel(model) {
+  const copy = modelCopy[language], runtime = model.runtime || {};
+  $('#model-name').textContent = model.name || 'Local model';
+  $('#model-endpoint').textContent = model.endpoint || '—'; $('#model-endpoint').title = model.endpoint || '';
+  $('#model-id').textContent = model.model || '—'; $('#model-id').title = model.model || '';
+  $('#model-api').textContent = model.api || 'OpenAI-compatible';
+  $('#model-auth').textContent = model.api_key_set ? copy.bearer : copy.noAuth;
+  $('#model-source').textContent = runtime.source === 'bundled' ? copy.local : copy.external;
+  $('#model-latency').textContent = model.latency_ms === undefined ? '—' : `${model.latency_ms} ${copy.latency}`;
+  const details = runtime.source === 'bundled' ? [runtime.file && `${copy.file}: ${runtime.file}`,
+    runtime.device && `${copy.device}: ${runtime.device}`, runtime.context_size && `${copy.context}: ${runtime.context_size}`].filter(Boolean) : [];
+  $('#model-runtime').textContent = details.join(' · ');
+  $('#model-dot').className = 'dot ' + (model.ready ? 'ready' : 'offline');
+  $('#model-status').textContent = model.ready ? t('modelReady') : `${t('modelUnavailable')}${model.error ? ': ' + model.error : ''}`;
+}
 async function modelStatus() {
   try {
-    const model = await api('model');
-    $('#model-name').textContent = model.name || 'Local model';
-    $('#model-dot').className = 'dot ' + (model.ready ? 'ready' : 'offline');
-    $('#model-status').textContent = model.ready ? t('modelReady') : t('modelUnavailable');
+    modelInfo = await api('model');
+    renderModel(modelInfo);
   } catch {
+    modelInfo = null;
     $('#model-dot').className = 'dot offline';
     $('#model-status').textContent = t('noServer');
   }

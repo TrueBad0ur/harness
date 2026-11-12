@@ -195,6 +195,26 @@ class LocalizationAssetsTest(unittest.TestCase):
         self.assertIn("`/logs/${encodeURIComponent(session.id)}`", script)
         self.assertIn('.logs-summary', style)
 
+    def test_sidebar_exposes_model_connection_and_editor(self):
+        web = Path(__file__).resolve().parents[1] / 'app' / 'harness' / 'web'
+        html = (web / 'index.html').read_text(encoding='utf-8')
+        script = (web / 'app.js').read_text(encoding='utf-8')
+        style = (web / 'style.css').read_text(encoding='utf-8')
+        for identifier in ['model-endpoint', 'model-id', 'model-settings-open', 'model-dialog',
+                           'model-connection-form', 'model-api-key', 'model-clear-api-key',
+                           'model-test', 'model-save']:
+            self.assertIn(f'id="{identifier}"', html)
+        self.assertIn('type="password"', html)
+        self.assertIn('<details id="model-details-panel"', html)
+        self.assertNotIn('<details id="model-details-panel" open', html)
+        self.assertIn('<summary class="model-summary">', html)
+        self.assertIn("api('model/test'", script)
+        self.assertIn("api('model'", script)
+        self.assertIn('api_key_set', script)
+        self.assertIn('.model-endpoint', style)
+        self.assertIn('.model-details-panel[open]', style)
+        self.assertIn('flex:0 0 34px', style)
+
     def test_approval_and_firewall_controls_are_exposed_in_workshop(self):
         web = Path(__file__).resolve().parents[1] / 'app' / 'harness' / 'web'
         html = (web / 'index.html').read_text(encoding='utf-8')

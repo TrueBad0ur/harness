@@ -80,6 +80,7 @@ Edit `.env` (every variable is optional; the defaults match the GPU quick start)
 |---|---|---|
 | `MODEL_FILE` | GGUF file in `models/` | `Qwen3.5-9B-Q4_K_M.gguf` |
 | `MODEL_NAME` | name shown in the UI | `Qwen3.5 9B` |
+| `MODEL_ID` | value sent in the OpenAI-compatible `model` field | `local-agent` |
 | `GPU_DEVICE` | llama.cpp Vulkan device (GPU mode only) | `Vulkan0` |
 | `CPU_THREADS` | llama.cpp threads (CPU mode only) | `4` |
 | `COMPOSE_FILE` | set to `docker-compose.yml:docker-compose.cpu.yml` for CPU mode | unset (GPU) |
@@ -87,6 +88,8 @@ Edit `.env` (every variable is optional; the defaults match the GPU quick start)
 | `MODEL_BIND_ADDRESS`, `MODEL_PORT` | direct model API address and port | `127.0.0.1`, `18080` |
 | `ALLOWED_HOSTS` | accepted `Host` headers (`*` or a comma-separated list) | `*` |
 | `MCP_API_KEY` | API key of the bundled lab MCP servers (internal network only) | `lab-demo-key` |
+
+The model card at the bottom of the sidebar shows the active endpoint, model ID, API type, authentication state, latency and bundled llama.cpp runtime settings. **Configure connection** can test and save another HTTP(S) OpenAI-compatible base URL, model ID and optional Bearer API key. The URL is reached from the `web` container, so use a Docker service name or an address reachable from that container. Changes apply to newly submitted jobs. The key is stored only in the mode-`0600` SQLite file, is never returned by the API, and never enters job snapshots or Logs; jobs store only a random credential reference. A blank key keeps the saved value and the explicit checkbox removes it.
 
 ### With a Vulkan GPU
 
