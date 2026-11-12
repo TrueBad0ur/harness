@@ -35,7 +35,7 @@ def verify_chain(job_id, rows):
 
 
 class Store:
-    def __init__(self, path):
+    def __init__(self, path, model_connection=None):
         path.parent.mkdir(parents=True, exist_ok=True)
         self.lock = threading.RLock()
         self.db = sqlite3.connect(path, check_same_thread=False)
@@ -47,6 +47,8 @@ class Store:
             PRAGMA journal_size_limit=16777216;
             PRAGMA max_page_count=131072;
             CREATE TABLE IF NOT EXISTS profiles(id TEXT PRIMARY KEY, config TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS model_credentials(id TEXT PRIMARY KEY, api_key TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS sessions(
                 id TEXT PRIMARY KEY, title TEXT NOT NULL, mode TEXT NOT NULL,
                 profile_id TEXT NOT NULL REFERENCES profiles(id), messages TEXT NOT NULL,
@@ -71,6 +73,9 @@ class Store:
             CREATE INDEX IF NOT EXISTS approvals_job ON approvals(job_id, id);
         ''')
         with self.lock, self.db:
+            if model_connection is not None:
+                self.db.execute('INSERT OR IGNORE INTO settings VALUES (?,?)',
+                                ('model_connection', json.dumps(model_connection, ensure_ascii=False)))
             if not self.db.execute('SELECT 1 FROM profiles').fetchone():
                 self.db.execute('INSERT INTO profiles VALUES (?,?)', ('default', json.dumps(default_config())))
             interrupted = self.db.execute("SELECT id FROM jobs WHERE status='running'").fetchall()
@@ -121,6 +126,35 @@ class Store:
     def profiles(self):
         with self.lock:
             return [unpack(r) for r in self.db.execute('SELECT * FROM profiles ORDER BY rowid')]
+
+    def model_connection(self):
+        with self.lock:
+            row = self.db.execute("SELECT value FROM settings WHERE key='model_connection'").fetchone()
+            return json.loads(row['value']) if row else None
+
+    def model_api_key(self, connection=None):
+        connection = connection or self.model_connection() or {}
+        credential_id = connection.get('credential_id')
+        if not credential_id:
+            return None
+        with self.lock:
+            row = self.db.execute('SELECT api_key FROM model_credentials WHERE id=?', (credential_id,)).fetchone()
+            return row['api_key'] if row else None
+
+    def save_model_connection(self, connection, api_key=None, clear_api_key=False):
+        with self.lock, self.db:
+            stored = dict(connection)
+            current = self.model_connection() or {}
+            if not clear_api_key and api_key:
+                credential_id = uuid.uuid4().hex
+                self.db.execute('INSERT INTO model_credentials VALUES (?,?)', (credential_id, api_key))
+                stored['credential_id'] = credential_id
+            elif not clear_api_key and current.get('credential_id'):
+                stored['credential_id'] = current['credential_id']
+            self.db.execute("INSERT INTO settings VALUES ('model_connection', ?) "
+                            "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                            (json.dumps(stored, ensure_ascii=False),))
+        return stored
 
     def save_profile(self, config, profile_id=None):
         if profile_id is not None and not isinstance(profile_id, str):
@@ -278,9 +312,13 @@ class Store:
             if len(queue) >= 16:
                 raise ValueError('The queue is full (16 requests)')
             profile = unpack(self.db.execute('SELECT * FROM profiles WHERE id=?', (session['profile_id'],)).fetchone())
+            config = profile['config']
+            connection = self.model_connection()
+            if connection is not None:
+                config['model_connection'] = connection
             cursor = self.db.execute(
                 'INSERT INTO jobs(session_id,prompt,mode,config,created) VALUES (?,?,?,?,?)',
-                (sid, prompt.strip(), session['mode'], json.dumps(profile['config']), time.time()))
+                (sid, prompt.strip(), session['mode'], json.dumps(config), time.time()))
             jid = cursor.lastrowid
             self.db.execute('UPDATE sessions SET title=?, updated=? WHERE id=?',
                             (prompt.strip()[:60] if session['title'] == 'New chat' else session['title'], time.time(), sid))

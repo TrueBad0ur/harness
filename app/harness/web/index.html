@@ -21,11 +21,37 @@
     <div class="kind-legend" id="kind-legend"></div>
     <nav id="sessions" aria-label="Saved chats" data-i18n-aria-label="savedChats"></nav>
     <div class="sidebar-bottom">
-      <div class="model-line"><span id="model-dot" class="dot"></span><strong id="model-name">Local model</strong><span class="local-tag">LOCAL</span></div>
-      <div id="model-status" class="muted" data-i18n="checkingModel">Checking model…</div>
-      <div class="hardware"><span data-i18n="oneGenerationSlot">1 generation slot</span></div>
+      <details id="model-details-panel" class="model-details-panel">
+        <summary class="model-summary"><span class="model-summary-main"><span class="model-line"><span id="model-dot" class="dot"></span><strong id="model-name">Local model</strong><span id="model-source" class="local-tag">LOCAL</span></span><span id="model-status" class="muted model-status" data-i18n="checkingModel">Checking model…</span></span><span class="model-chevron" aria-hidden="true">⌄</span></summary>
+        <div class="model-expanded">
+          <dl class="model-details"><div><dt data-model-copy="endpoint">Endpoint</dt><dd id="model-endpoint" class="model-endpoint">—</dd></div><div><dt data-model-copy="modelId">Model ID</dt><dd id="model-id">—</dd></div><div><dt data-model-copy="api">API</dt><dd id="model-api">OpenAI-compatible</dd></div><div><dt data-model-copy="auth">Authentication</dt><dd id="model-auth">—</dd></div></dl>
+          <div id="model-runtime" class="model-runtime"></div>
+          <div class="hardware"><span data-i18n="oneGenerationSlot">1 generation slot</span><span id="model-latency">—</span></div>
+          <button id="model-settings-open" type="button" class="outline small model-settings-open" data-model-copy="configure">Configure connection</button>
+        </div>
+      </details>
     </div>
   </aside>
+  <dialog id="model-dialog" aria-labelledby="model-dialog-title">
+    <div class="model-dialog-card">
+      <div class="model-dialog-heading"><div><div class="eyebrow" data-model-copy="eyebrow">MODEL CONNECTION</div><h2 id="model-dialog-title" data-model-copy="title">Connect an OpenAI-compatible model</h2></div><button id="model-dialog-close" type="button" class="dialog-close" aria-label="Close">×</button></div>
+      <p class="muted" data-model-copy="intro">The address is reached from the web container. Use a Docker service name or an address reachable from that container.</p>
+      <form id="model-connection-form">
+        <label><span data-model-copy="displayName">Display name</span><input id="model-display-name" maxlength="80" required placeholder="Qwen3.5 9B"></label>
+        <label><span data-model-copy="baseUrl">OpenAI-compatible base URL</span><input id="model-base-url" maxlength="2048" required spellcheck="false" placeholder="http://model:8080/v1"></label>
+        <small class="field-hint" data-model-copy="baseUrlHint">Use the API base, not /chat/completions. The server will test /models.</small>
+        <label><span data-model-copy="modelId">Model ID</span><input id="model-model-id" maxlength="200" required spellcheck="false" list="model-ids" placeholder="local-agent"></label>
+        <datalist id="model-ids"></datalist>
+        <small class="field-hint" data-model-copy="modelHint">This exact value is sent in the model field of every request.</small>
+        <label><span data-model-copy="apiKey">API key / Bearer token</span><input id="model-api-key" type="password" maxlength="4096" autocomplete="new-password" spellcheck="false"></label>
+        <small class="field-hint" data-model-copy="apiKeyHint">Leave blank to keep the saved key. It is never returned to the browser after saving.</small>
+        <label class="model-clear-key"><input id="model-clear-api-key" type="checkbox"><span data-model-copy="clearKey">Remove the saved API key</span></label>
+        <div id="model-test-status" class="model-test-status muted"></div>
+        <div class="model-dialog-actions"><button id="model-test" type="button" class="outline" data-model-copy="test">Test connection</button><button id="model-save" type="submit" class="primary" data-model-copy="save">Save connection</button></div>
+      </form>
+      <p class="model-security-note" data-model-copy="security">Shared setting: anyone who can open this unauthenticated UI can replace or remove the connection. The key is stored in the protected SQLite file and is never returned to the browser.</p>
+    </div>
+  </dialog>
   <main>
     <header class="topbar">
       <div class="tabs" role="tablist" aria-label="Sections" data-i18n-aria-label="sections">

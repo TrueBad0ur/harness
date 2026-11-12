@@ -11,6 +11,10 @@ services:
     environment:
       MODEL_ENDPOINT: http://model:8080/v1
       MODEL_NAME: ${MODEL_NAME:-Qwen3.5 9B}
+      MODEL_ID: ${MODEL_ID:-local-agent}
+      MODEL_FILE: ${MODEL_FILE:-Qwen3.5-9B-Q4_K_M.gguf}
+      GPU_DEVICE: ${GPU_DEVICE:-Vulkan0}
+      MODEL_CONTEXT_SIZE: "8192"
       WORKSPACE: /workspace
       DATA_DIR: /data
       ALLOWED_HOSTS: ${ALLOWED_HOSTS:-*}

@@ -13,6 +13,7 @@ from urllib.parse import parse_qs, urlsplit
 from .agent import CATALOG
 from .engine import Worker, validate_config
 from .httpcommon import BoundedThreadingHTTPServer, allowed_hosts_from_env, host_allowed
+from .model_connection import inspect_connection, validate_connection
 from .store import Store
 
 ROOT = Path(__file__).resolve().parent
@@ -20,10 +21,42 @@ WORKSPACE = Path(os.environ.get('WORKSPACE', ROOT / 'workspace')).resolve()
 DATA = Path(os.environ.get('DATA_DIR', ROOT / 'data'))
 ENDPOINT = os.environ.get('MODEL_ENDPOINT', 'http://127.0.0.1:18080/v1')
 MODEL_NAME = os.environ.get('MODEL_NAME', 'Local model')
+MODEL_ID = os.environ.get('MODEL_ID', 'local-agent')
+DEFAULT_MODEL_CONNECTION = validate_connection(dict(name=MODEL_NAME, endpoint=ENDPOINT, model=MODEL_ID))
 ALLOWED_HOSTS = allowed_hosts_from_env()
 
 
 _static = {}
+_UNSET = object()
+
+
+def model_payload(store, connection=None, api_key=_UNSET):
+    connection = connection or store.model_connection() or DEFAULT_MODEL_CONNECTION
+    if api_key is _UNSET:
+        api_key = store.model_api_key(connection)
+    status = inspect_connection(connection, api_key)
+    public = {key: connection[key] for key in ['name', 'endpoint', 'model']}
+    bundled = public == DEFAULT_MODEL_CONNECTION
+    runtime = dict(source='bundled' if bundled else 'external')
+    if bundled:
+        runtime.update(file=os.environ.get('MODEL_FILE', ''), device=os.environ.get('GPU_DEVICE', ''),
+                       context_size=int(os.environ.get('MODEL_CONTEXT_SIZE', '8192')))
+    return dict(public, **status, api_key_set=bool(api_key), slots=1,
+                api='OpenAI-compatible', runtime=runtime)
+
+
+def model_form(store, body):
+    if not isinstance(body, dict) or set(body) - {'name', 'endpoint', 'model', 'api_key', 'clear_api_key'}:
+        raise ValueError('Model connection has unknown fields')
+    connection = validate_connection({key: body.get(key) for key in ['name', 'endpoint', 'model']})
+    api_key = body.get('api_key', '')
+    clear = body.get('clear_api_key', False)
+    if not isinstance(api_key, str) or len(api_key) > 4096 or '\r' in api_key or '\n' in api_key:
+        raise ValueError('API key must be a single line of at most 4096 characters')
+    if type(clear) is not bool:
+        raise ValueError('clear_api_key must be true or false')
+    effective_key = None if clear else api_key or store.model_api_key()
+    return connection, api_key or None, clear, effective_key
 
 
 def static_asset(filename):
@@ -124,12 +157,7 @@ class Handler(BaseHTTPRequestHandler):
             if parts == ['api', 'health']:
                 return self.send_json({'status': 'ok', 'worker_alive': self.server.worker.thread.is_alive()})
             if parts == ['api', 'model']:
-                try:
-                    with urllib.request.urlopen(ENDPOINT.removesuffix('/v1') + '/health', timeout=2) as response:
-                        ready = response.status == 200
-                except OSError:
-                    ready = False
-                return self.send_json({'ready': ready, 'name': MODEL_NAME, 'slots': 1})
+                return self.send_json(model_payload(self.store))
             if parts == ['api', 'state']:
                 directories = ['.']
                 pending = [WORKSPACE]
@@ -231,6 +259,13 @@ class Handler(BaseHTTPRequestHandler):
             if parts == ['api', 'profiles']:
                 config = validate_config(body['config'], WORKSPACE)
                 return self.send_json(self.store.save_profile(config, body.get('id')))
+            if parts == ['api', 'model', 'test']:
+                connection, _, _, effective_key = model_form(self.store, body)
+                return self.send_json(model_payload(self.store, connection, effective_key))
+            if parts == ['api', 'model']:
+                connection, api_key, clear, _ = model_form(self.store, body)
+                saved = self.store.save_model_connection(connection, api_key, clear)
+                return self.send_json(model_payload(self.store, saved))
             if parts == ['api', 'sessions']:
                 return self.send_json(self.store.create_session(body['mode'], body['profile_id'], body.get('title'),
                                                                    body.get('kind', ''), body.get('brief')), 201)
@@ -281,7 +316,7 @@ if __name__ == '__main__':
     WORKSPACE.mkdir(parents=True, exist_ok=True)
     DATA.mkdir(parents=True, exist_ok=True)
     DATA.chmod(0o700)
-    store = Store(DATA / 'harness.sqlite3')
+    store = Store(DATA / 'harness.sqlite3', DEFAULT_MODEL_CONNECTION)
     worker = Worker(store, WORKSPACE, ENDPOINT)
     http = WebServer(('0.0.0.0', 18081), Handler)
     http.store, http.worker = store, worker

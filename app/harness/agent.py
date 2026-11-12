@@ -548,23 +548,27 @@ class Tools:
 
 
 def complete(endpoint, messages, tools=None, settings=None, on_delta=None, on_metrics=None):
+    model = (settings or {}).get('model_connection', {}).get('model', 'local-agent')
     payload = {
-        'model': 'local-agent', 'messages': messages, 'tools': TOOL_SCHEMAS if tools is None else tools,
+        'model': model, 'messages': messages, 'tools': TOOL_SCHEMAS if tools is None else tools,
         'tool_choice': 'auto', 'parallel_tool_calls': False,
         'temperature': 1.0, 'top_p': 1.0, 'top_k': 20, 'presence_penalty': 2.0,
         'seed': 42, 'max_tokens': 768,
         'chat_template_kwargs': {'enable_thinking': False},
     }
     if settings:
-        payload.update({key: settings[key] for key in ['temperature', 'max_tokens']})
+        payload.update({key: settings[key] for key in ['temperature', 'max_tokens'] if key in settings})
     if not payload['tools']:
         payload.pop('tool_choice')
     if on_delta:
         payload['stream'] = True
         payload['stream_options'] = {'include_usage': True}
+    headers = {'Content-Type': 'application/json'}
+    if settings and settings.get('_api_key'):
+        headers['Authorization'] = 'Bearer ' + settings['_api_key']
     req = urllib.request.Request(
         endpoint.rstrip('/') + '/chat/completions',
-        data=json.dumps(payload).encode(), headers={'Content-Type': 'application/json'})
+        data=json.dumps(payload).encode(), headers=headers)
     started = time.monotonic()
     first_token_seconds = None
     with urllib.request.urlopen(req, timeout=120) as response:

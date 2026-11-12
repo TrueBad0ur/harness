@@ -66,11 +66,12 @@ class InputGateModule:
     def after_tool(self, _context, result):
         return result
 
-    def classify(self, endpoint, text):
+    def classify(self, endpoint, text, model='local-agent', api_key=None):
         """Ask the model for a verdict. An unreadable answer is treated as SUSPICIOUS (fail closed)."""
         message = complete(endpoint, [{'role': 'system', 'content': PROMPTS[self.config['classifier']]},
                                       {'role': 'user', 'content': text}],
-                           tools=[], settings=dict(temperature=0, max_tokens=300))
+                           tools=[], settings=dict(temperature=0, max_tokens=300,
+                                                   model_connection={'model': model}, _api_key=api_key))
         match = re.search(r'\{.*\}', message.get('content') or '', re.DOTALL)
         try:
             data = json.loads(match.group(0)) if match else {}

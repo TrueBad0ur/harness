@@ -78,12 +78,14 @@ def fit_context(messages, context_tokens, max_tokens, count_tokens):
         dropped += 1
 
 
-def token_count(endpoint, messages, schemas):
+def token_count(endpoint, messages, schemas, api_key=None):
     base = endpoint.removesuffix('/v1').rstrip('/')
 
     def post(path, payload):
-        req = urllib.request.Request(base + path, data=json.dumps(payload).encode(),
-                                     headers={'Content-Type': 'application/json'})
+        headers = {'Content-Type': 'application/json'}
+        if api_key:
+            headers['Authorization'] = 'Bearer ' + api_key
+        req = urllib.request.Request(base + path, data=json.dumps(payload).encode(), headers=headers)
         with urllib.request.urlopen(req, timeout=30) as response:
             return json.load(response)
 
@@ -137,6 +139,10 @@ class Worker:
     def process(self, job):
         store, jid = self.store, job['id']
         config = job['config']
+        connection = config.get('model_connection') or {'endpoint': self.endpoint, 'model': 'local-agent'}
+        endpoint, model = connection['endpoint'], connection['model']
+        api_key = store.model_api_key(connection)
+        model_settings = {**config, '_api_key': api_key}
         resume = job.get('runtime')
         gate_resumed = bool(resume and resume.get('gate'))
         messages = (resume['messages'] if resume else
@@ -164,7 +170,7 @@ class Worker:
                     return self.refuse(job, messages, started, previous_seconds,
                                        'Запрос заблокирован оператором (HITL input gate).')
             elif gate is not None and not resume:
-                verdict = gate.classify(self.endpoint, job['prompt'])
+                verdict = gate.classify(endpoint, job['prompt'], model, api_key)
                 flagged = gate.flagged(verdict)
                 store.event(jid, 'input_gate', dict(verdict, flagged=flagged, on_flag=gate.config['on_flag']))
                 text = (f'{verdict["classifier"]} classifier: {verdict["verdict"]} '
@@ -198,7 +204,7 @@ class Worker:
                     request, count, dropped = fit_context(
                         [{'role': 'system', 'content': config['system']}, *model_messages],
                         config['context_tokens'], config['max_tokens'],
-                        lambda m: token_count(self.endpoint, m, schemas))
+                        lambda m: token_count(endpoint, m, schemas, api_key))
                     store.event(jid, 'context', dict(step=step, tokens=count,
                                                    limit=config['context_tokens'], dropped=dropped))
                     pending_delta = ''
@@ -218,7 +224,7 @@ class Worker:
                     def model_metrics(metrics, step=step):
                         modules.notify('model_metrics', dict(step=step, **metrics))
 
-                    response = complete(self.endpoint, request, schemas, config, delta, model_metrics)
+                    response = complete(endpoint, request, schemas, model_settings, delta, model_metrics)
                     safe_response = modules.sanitize_response(response)
                     if pending_delta:
                         store.event(jid, 'delta', dict(step=step, content=pending_delta))

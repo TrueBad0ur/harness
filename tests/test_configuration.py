@@ -23,6 +23,7 @@ class PublicConfigurationTest(unittest.TestCase):
         self.assertIn('${WEB_BIND_ADDRESS:-127.0.0.1}:${WEB_PORT:-18081}:18081', compose)
         self.assertIn('/models/${MODEL_FILE:-Qwen3.5-9B-Q4_K_M.gguf}', compose)
         self.assertIn('${GPU_DEVICE:-Vulkan0}', compose)
+        self.assertIn('MODEL_ID: ${MODEL_ID:-local-agent}', compose)
 
     def test_compose_isolates_model_network_and_hardens_temporary_filesystems(self):
         compose = (ROOT / 'docker-compose.yml').read_text(encoding='utf-8')

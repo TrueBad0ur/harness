@@ -22,7 +22,9 @@ Reviewed on 2026-11-03.
 
 ## Residual high risk
 
-The application intentionally has no authentication. Anyone who can reach the configured web port can see shared chats and use enabled `run_script`, `http_request` and `curl` tools.
+The application intentionally has no authentication. Anyone who can reach the configured web port can see shared chats, use enabled `run_script`, `http_request` and `curl` tools, and change the shared model endpoint. Changing the endpoint redirects future prompts, system instructions and tool schemas to that server. Treat model connection settings as an administrative operation and do not expose the UI to untrusted users.
+
+An optional model Bearer API key is stored as plaintext in the mode-`0600` SQLite database because the application has no separate encryption-key service. The API exposes only whether a key exists; plaintext credentials are not returned to the browser, copied into jobs, or written to events and Logs. Jobs contain a random credential ID so queued work keeps the credential selected at submission time. Approved scripts still run in the web container with `/data` access and can read the database, so this storage protects against accidental UI/log disclosure, not malicious code execution.
 
 `scope` protects built-in harness file operations, but it is not a sandbox for executed code. There is no per-request or per-chat container: a script runs as a subprocess inside the web container and can access all of `/workspace`, `/data` and the container network. Its service environment is cleared, and approval shows content plus SHA256, but malicious approved code can still modify the SQLite database. Supporting untrusted scripts requires the planned isolated disposable runner without a `/data` mount.
 
