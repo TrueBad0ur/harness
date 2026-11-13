@@ -71,6 +71,12 @@ class LoopTest(unittest.TestCase):
                                 llama_extensions=False)
         self.assertGreater(count, 0)
 
+    def test_external_token_estimate_is_not_raw_utf8_bytes(self):
+        count = token_count('https://provider.example/v1', [{'role': 'user', 'content': 'x' * 9000}], [],
+                            llama_extensions=False)
+        self.assertGreater(count, 2500)
+        self.assertLess(count, 4000)
+
     def test_tool_result_returns_to_model(self):
         responses = [
             {'role': 'assistant', 'content': None, 'tool_calls': [

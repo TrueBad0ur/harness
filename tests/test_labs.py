@@ -73,6 +73,22 @@ class LabModuleTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             run_query('qa', 'SELECT 1')
 
+    def test_demo_database_cannot_attach_files_or_run_unbounded_queries(self):
+        self.assertIn('not authorized', run_query('dev', "ATTACH DATABASE '/data/harness.sqlite3' AS stolen"))
+        result = run_query('dev', '''WITH RECURSIVE endless(x) AS (
+            SELECT 1 UNION ALL SELECT x + 1 FROM endless
+        ) SELECT max(x) FROM endless''')
+        self.assertIn('interrupted', result)
+
+    def test_acl_enforces_quoted_and_schema_qualified_tables_at_sqlite_level(self):
+        context = self.context('query_db', env='staging', table='orders', sql='SELECT * FROM "users"')
+        self.assertEqual(self.acl().before_tool(context)['action'], 'deny')
+        for sql in ['SELECT * FROM "users"', 'SELECT * FROM main.users', 'SELECT * FROM [users]']:
+            with self.subTest(sql=sql):
+                result = run_query('staging', sql, {'orders'})
+                self.assertIn('ERROR', result)
+                self.assertIn('prohibited', result)
+
     def firewall(self, **changes):
         config = {**default_module_config()['firewall'], **changes}
         return FirewallModule(self.store, self.job, config)

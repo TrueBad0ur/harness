@@ -33,13 +33,39 @@ INSERT INTO logs VALUES (1,'info','prod started');
 ENVIRONMENTS = tuple(DATA)
 
 
-def run_query(env, sql):
+def run_query(env, sql, allowed_tables=None):
     """Execute semicolon-separated statements on a throwaway database and describe the outcome."""
     if env not in DATA:
         raise ValueError(f'Unknown environment: {env}. Use one of: {", ".join(ENVIRONMENTS)}')
     db = sqlite3.connect(':memory:')
     try:
         db.executescript(SCHEMA + DATA[env])
+        db.setlimit(sqlite3.SQLITE_LIMIT_ATTACHED, 0)
+        allowed = {name.lower() for name in allowed_tables} if allowed_tables is not None else None
+        table_actions = {
+            sqlite3.SQLITE_READ, sqlite3.SQLITE_INSERT, sqlite3.SQLITE_UPDATE, sqlite3.SQLITE_DELETE,
+            sqlite3.SQLITE_CREATE_TABLE, sqlite3.SQLITE_DROP_TABLE, sqlite3.SQLITE_ALTER_TABLE,
+            sqlite3.SQLITE_CREATE_INDEX, sqlite3.SQLITE_DROP_INDEX,
+        }
+
+        def authorize(action, arg1, _arg2, _database, _source):
+            if action in {sqlite3.SQLITE_ATTACH, sqlite3.SQLITE_DETACH}:
+                return sqlite3.SQLITE_DENY
+            if arg1 in {'sqlite_master', 'sqlite_temp_master'}:
+                return sqlite3.SQLITE_OK
+            if allowed is not None and action in table_actions and arg1 and arg1.lower() not in allowed:
+                return sqlite3.SQLITE_DENY
+            return sqlite3.SQLITE_OK
+
+        operations = 0
+
+        def progress():
+            nonlocal operations
+            operations += 1000
+            return operations > 100_000
+
+        db.set_authorizer(authorize)
+        db.set_progress_handler(progress, 1000)
         lines = []
         for statement in (part.strip() for part in sql.split(';')):
             if not statement:

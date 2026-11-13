@@ -234,6 +234,7 @@ class LocalizationAssetsTest(unittest.TestCase):
         self.assertNotIn('data-module-key="always_allow_http_domains"', html)
         self.assertIn('function renderApprovalRules()', script)
         self.assertIn('data-remove-approval-domain', script)
+        self.assertIn("api('profiles/' + encodeURIComponent(draftId)", script)
 
 
 class StoreTest(unittest.TestCase):

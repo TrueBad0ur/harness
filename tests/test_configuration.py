@@ -44,6 +44,7 @@ class PublicConfigurationTest(unittest.TestCase):
         self.assertIn('devices: !reset []', override)
         self.assertNotIn('--device', override)
         self.assertIn('llama.cpp@sha256:', override)
+        self.assertIn('GPU_DEVICE: CPU', override)
 
     def test_web_uses_public_dns_instead_of_host_fake_ip_dns(self):
         compose = (ROOT / 'docker-compose.yml').read_text(encoding='utf-8')
@@ -56,12 +57,14 @@ class PublicConfigurationTest(unittest.TestCase):
         english = (ROOT / 'README.md').read_text(encoding='utf-8')
         russian = (ROOT / 'README.ru.md').read_text(encoding='utf-8')
         for readme in (english, russian):
-            self.assertIn('12', readme)
+            self.assertIn('14-stage' if readme is english else '14-этап', readme)
             self.assertIn('read_file', readme)
             self.assertIn('search_text', readme)
             self.assertIn('tree', readme)
             self.assertIn('file_info', readme)
             self.assertIn('append_file', readme)
+            self.assertIn('query_db', readme)
+            self.assertIn('mcp_call', readme)
             self.assertIn('scripts/check_browser.py', readme)
             self.assertIn('Playwright', readme)
 
@@ -78,6 +81,17 @@ class PublicConfigurationTest(unittest.TestCase):
         self.assertNotIn("@app.get('/sse')", server)
         self.assertNotIn('pytz', requirements)
         self.assertNotIn('mcp==', requirements)
+        self.assertGreater(len(requirements.splitlines()), 2)
+        self.assertIn('--hash=sha256:', requirements)
+        self.assertIn('--require-hashes', dockerfile)
+        self.assertIn('pip uninstall --yes pip', dockerfile)
+        self.assertGreaterEqual(dockerfile.count('FROM python:3.15.2-slim-trixie'), 2)
+
+    def test_compose_does_not_put_web_on_the_mcp_network(self):
+        compose = (ROOT / 'docker-compose.yml').read_text(encoding='utf-8')
+        web = compose.split('  model:', 1)[0]
+        self.assertNotIn('- mcp_internal', web)
+        self.assertIn('mcp-honest-proxy:', compose)
 
 
 if __name__ == '__main__':

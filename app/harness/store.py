@@ -1,13 +1,23 @@
 """SQLite state and durable FIFO queue. Only one job can be claimed at a time."""
 import hashlib
 import json
+import re
 import sqlite3
 import threading
 import time
 import uuid
 
-from .engine import default_config
+from .engine import default_config, migrate_config
 from .modules.approvals import http_domain
+
+
+PROFILE_ID = re.compile(r'[A-Za-z0-9_-]{1,64}')
+
+
+def check_profile_id(profile_id):
+    if not isinstance(profile_id, str) or not PROFILE_ID.fullmatch(profile_id):
+        raise ValueError('Profile id must contain only letters, digits, underscores and hyphens')
+    return profile_id
 
 
 def unpack(row):
@@ -78,6 +88,11 @@ class Store:
                                 ('model_connection', json.dumps(model_connection, ensure_ascii=False)))
             if not self.db.execute('SELECT 1 FROM profiles').fetchone():
                 self.db.execute('INSERT INTO profiles VALUES (?,?)', ('default', json.dumps(default_config())))
+            for row in self.db.execute('SELECT id,config FROM profiles').fetchall():
+                migrated = migrate_config(json.loads(row['config']))
+                if migrated != json.loads(row['config']):
+                    self.db.execute('UPDATE profiles SET config=? WHERE id=?',
+                                    (json.dumps(migrated, ensure_ascii=False), row['id']))
             interrupted = self.db.execute("SELECT id FROM jobs WHERE status='running'").fetchall()
             for row in interrupted:
                 self.db.execute("UPDATE jobs SET status='error' WHERE id=?", (row['id'],))
@@ -164,7 +179,8 @@ class Store:
                 credential_id = uuid.uuid4().hex
                 self.db.execute('INSERT INTO model_credentials VALUES (?,?)', (credential_id, api_key))
                 stored['credential_id'] = credential_id
-            elif not clear_api_key and current.get('credential_id'):
+            elif (not clear_api_key and current.get('credential_id')
+                  and current.get('endpoint') == connection.get('endpoint')):
                 stored['credential_id'] = current['credential_id']
             self.db.execute("INSERT INTO settings VALUES ('model_connection', ?) "
                             "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
@@ -173,9 +189,8 @@ class Store:
         return stored
 
     def save_profile(self, config, profile_id=None):
-        if profile_id is not None and not isinstance(profile_id, str):
-            raise ValueError('Profile id must be a string')
         profile_id = profile_id or uuid.uuid4().hex[:12]
+        check_profile_id(profile_id)
         with self.lock, self.db:
             self.db.execute('INSERT INTO profiles VALUES (?,?) ON CONFLICT(id) DO UPDATE SET config=excluded.config',
                             (profile_id, json.dumps(config, ensure_ascii=False)))
@@ -228,6 +243,7 @@ class Store:
                 'SELECT id,title,mode,profile_id,updated,kind FROM sessions ORDER BY updated DESC')]
 
     def delete_profile(self, profile_id):
+        check_profile_id(profile_id)
         with self.lock, self.db:
             unpack(self.db.execute('SELECT * FROM profiles WHERE id=?', (profile_id,)).fetchone())
             if self.db.execute('SELECT count(*) FROM profiles').fetchone()[0] <= 1:
@@ -303,9 +319,6 @@ class Store:
                     'SELECT * FROM approvals WHERE job_id IN (SELECT value FROM json_each(?)) ORDER BY id', (ids,)):
                 by_id[row['job_id']]['approvals'].append(unpack(row))
             return jobs, has_more
-
-    def session_jobs(self, sid):
-        return self.session_page(sid)[0]
 
     def job(self, jid):
         with self.lock:

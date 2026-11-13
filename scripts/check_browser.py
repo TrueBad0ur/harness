@@ -42,9 +42,10 @@ with sync_playwright() as p:
     expect(page).to_have_url(re.compile(r'/internals$'))
     expect(page.locator('#internals-view')).to_be_visible()
     expect(page.locator('[data-internal-step="0"]')).to_have_class(re.compile(r'\bactive\b'))
-    for index in range(11):
+    for index in range(13):
         page.locator(f'[data-internal-step="{index}"]').click()
         expect(page.locator(f'[data-internal-step="{index + 1}"]')).to_have_class(re.compile(r'\bactive\b'))
+    page.locator('[data-internal-step="13"]').click()
     expect(page.locator('#internals-instruction')).to_contain_text('run is complete')
     page.screenshot(path=str(OUT / 'web-internals-dark.png'), full_page=True)
     page.locator('#language-toggle').click()

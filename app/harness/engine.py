@@ -9,7 +9,7 @@ import urllib.error
 import urllib.request
 
 from .agent import CATALOG, SYSTEM, Tools, complete, default_tools
-from .modules import build_modules, default_module_config, validate_module_config
+from .modules import build_modules, default_module_config, migrate_module_config, validate_module_config
 
 
 def default_config():
@@ -18,11 +18,16 @@ def default_config():
                 modules=default_module_config())
 
 
+def migrate_config(config):
+    migrated = json.loads(json.dumps(config))
+    migrated['modules'] = migrate_module_config(migrated.get('modules') or {})
+    return migrated
+
+
 def validate_config(config, workspace):
     if not isinstance(config, dict):
         raise ValueError('Configuration must be a JSON object')
-    config = json.loads(json.dumps(config))
-    config.setdefault('modules', default_module_config())
+    config = migrate_config(config)
     config['modules'] = validate_module_config(config['modules'])
     for key, low, high in [('max_steps', 1, 20), ('max_tokens', 128, 2048),
                            ('context_tokens', 1024, 8192)]:
@@ -81,7 +86,7 @@ def fit_context(messages, context_tokens, max_tokens, count_tokens):
 def token_count(endpoint, messages, schemas, api_key=None, llama_extensions=True):
     if not llama_extensions:
         serialized = json.dumps({'messages': messages, 'tools': schemas}, ensure_ascii=False)
-        return max(1, len(serialized.encode('utf-8')))
+        return max(1, (len(serialized.encode('utf-8')) + 2) // 3)
     base = endpoint.removesuffix('/v1').rstrip('/')
 
     def post(path, payload):
@@ -141,7 +146,8 @@ class Worker:
 
     def process(self, job):
         store, jid = self.store, job['id']
-        config = job['config']
+        config = migrate_config(job['config'])
+        job = {**job, 'config': config}
         connection = config.get('model_connection') or {'endpoint': self.endpoint, 'model': 'local-agent'}
         endpoint, model = connection['endpoint'], connection['model']
         api_key = store.model_api_key(connection)
@@ -264,10 +270,16 @@ class Worker:
                         store.event(jid, 'policy_denied', dict(
                             step=step, call_id=call['id'], handler=handler,
                             reason=f'tool is not in the profile whitelist: {fn["name"]}'))
-                    approval_rule = tools.approval_rule(fn['name'], arguments)
-                    context = dict(job=job, step=step, call=call, name=fn['name'], handler=handler,
-                                   arguments=arguments, writes=writes, approval_rule=approval_rule)
-                    decision = modules.before_tool(context)
+                    try:
+                        approval_rule = tools.approval_rule(fn['name'], arguments)
+                        context = dict(job=job, step=step, call=call, name=fn['name'], handler=handler,
+                                       arguments=arguments, writes=writes, approval_rule=approval_rule)
+                        decision = modules.before_tool(context)
+                    except TOOL_ERRORS as exc:
+                        store.event(jid, 'tool_start', dict(step=step, id=call['id'], **safe_fn, handler=handler))
+                        results.append(self.record_result(
+                            modules, jid, step, call, handler, f'ERROR: {exc}', 0))
+                        continue
                     if decision['action'] == 'pause':
                         seconds = previous_seconds + time.monotonic() - started
                         runtime = dict(messages=messages, step=step, response=safe_response,
@@ -287,7 +299,7 @@ class Worker:
                         if decision['action'] == 'deny':
                             result = f'ERROR: {decision["reason"]}'
                         else:
-                            result = tools.execute(fn['name'], context['arguments'])
+                            result = tools.execute(fn['name'], context['arguments'], context.get('allowed_tables'))
                     except TOOL_ERRORS as exc:
                         result = f'ERROR: {exc}'
                     results.append(self.record_result(

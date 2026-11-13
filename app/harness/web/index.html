@@ -64,7 +64,7 @@
     </header>
     <div id="notice" class="notice hidden" role="status"></div>
     <section id="chat-view" class="view">
-      <div class="chat-heading"><div><div class="eyebrow">EXPERIMENT / PLAYGROUND</div><h1 id="chat-title">Break an agent into actions</h1></div><button id="profile-shortcut" class="outline small" data-i18n="configureHarness">Configure harness ↗</button></div>
+      <div class="chat-heading"><div><div class="eyebrow" data-i18n="playgroundEyebrow">EXPERIMENT / PLAYGROUND</div><h1 id="chat-title">Break an agent into actions</h1></div><button id="profile-shortcut" class="outline small" data-i18n="configureHarness">Configure harness ↗</button></div>
       <div id="context-bar" class="context-bar"><span id="mode-label">Choose a profile and start a chat</span><span id="context-label">Context: up to 8,192 tokens</span><progress id="context-progress" value="0" max="8192" aria-label="Context usage" data-i18n-aria-label="contextUsage"></progress></div>
       <button type="button" id="chat-load-earlier" class="outline small load-earlier" hidden data-i18n="loadEarlier">Load earlier messages</button>
       <div id="feed" class="feed" aria-label="Conversation" data-i18n-aria-label="conversation"></div>
@@ -78,7 +78,7 @@
       </div>
     </section>
     <section id="editor-view" class="view hidden">
-      <div class="editor-heading"><div><div class="eyebrow">HARNESS / WORKSHOP</div><h1 data-i18n="howAgentWorks">How your agent works</h1><p class="muted" data-i18n="workshopDescription">Change instructions, tools and access boundaries. Test the result in chat.</p></div><div class="editor-actions"><button id="delete-profile" class="danger" data-i18n="deleteProfile">Delete profile</button><button id="save-profile" class="primary" data-i18n="saveProfile">Save profile</button></div></div>
+      <div class="editor-heading"><div><div class="eyebrow" data-i18n="workshopEyebrow">HARNESS / WORKSHOP</div><h1 data-i18n="howAgentWorks">How your agent works</h1><p class="muted" data-i18n="workshopDescription">Change instructions, tools and access boundaries. Test the result in chat.</p></div><div class="editor-actions"><button id="delete-profile" class="danger" data-i18n="deleteProfile">Delete profile</button><button id="save-profile" class="primary" data-i18n="saveProfile">Save profile</button></div></div>
       <div class="editor-layout">
         <div class="profile-nav"><div class="list-heading" data-i18n="profiles">PROFILES</div><div id="profiles"></div><button id="add-profile" class="outline" data-i18n="newProfile">+ New profile</button><p class="hint" data-i18n="sharedSettings">Settings are shared by all visitors. Changes apply to subsequently submitted messages.</p></div>
         <div class="editor-form">

@@ -12,9 +12,14 @@ const translations = {
     sidebarIntro:'Подключённая модель. Видимый процесс.', loadEarlier:'Загрузить более ранние сообщения', harnessProfile:'Профиль harness', newChat:'+ Новый диалог', chats:'ДИАЛОГИ', savedChats:'Сохранённые диалоги', checkingModel:'Проверка модели…', oneGenerationSlot:'1 слот генерации', sections:'Разделы', chatTab:'Диалог', workshopTab:'Мастерская', internalsTab:'Изнутри', configureHarness:'Настроить harness ↗', contextUsage:'Использование контекста', conversation:'Переписка', modelMessage:'Сообщение модели', promptPlaceholder:'Задай вопрос или поручи агенту задачу…', enterSend:'Enter — отправить', shiftEnter:'· Shift + Enter — новая строка', stop:'■ Остановить', send:'Отправить ↑', composerNote:'История сохраняется на сервере · Инструменты работают только внутри workspace', howAgentWorks:'Как работает твой агент', workshopDescription:'Меняй инструкции, инструменты и границы доступа. Проверяй результат в диалоге.', deleteProfile:'Удалить профиль', saveProfile:'Сохранить профиль', profiles:'ПРОФИЛИ', newProfile:'+ Новый профиль', sharedSettings:'Настройки общие для всех посетителей. Изменения применяются к следующим отправленным сообщениям.', instructions:'01 / ИНСТРУКЦИИ', profileName:'Название профиля', systemPrompt:'Системный промпт', systemPromptHint:'Передаётся перед историей вместе с описаниями включённых инструментов.', executionBudget:'02 / БЮДЖЕТ ВЫПОЛНЕНИЯ', agentSteps:'Шагов агента', responseTokens:'Токенов на ответ', contextSize:'Размер контекста', temperature:'Температура', agentStepsHint:"Сколько раз за один запрос модель может вызвать инструмент и продолжить. Защита от бесконечных циклов.", responseTokensHint:"Максимальная длина одного ответа модели в токенах. Более длинный ответ обрывается ошибкой.", contextSizeHint:"Сколько токенов истории и описаний инструментов помещается в запрос (до 8192). При переполнении старые ходы выбрасываются целиком.", temperatureHint:"Случайность ответа: 0 — почти детерминированно, выше — разнообразнее и менее предсказуемо (0–1.5).", contextHint:'При заполнении контекста старые ходы исключаются из запроса целиком. Полная переписка остаётся в базе.', toolsAccess:'03 / ИНСТРУМЕНТЫ И ДОСТУП', whatModelCanDo:'Что модель может делать', allowActions:'Разрешить действия', scopeHint:'Корень: <code>workspace/</code> на сервере. Scope ограничивает встроенные файловые операции существующей подпапкой; выход через <code>..</code> и внешние ссылки отклоняется. Для HTTP scope не используется. У запуска скрипта scope выбирает файл и рабочую папку, но сам код скрипта имеет права web-контейнера и не изолирован этим scope.', addTool:'+ Добавить инструмент', toolHint:'Новый инструмент — имя, описание и scope над выбранной операцией. Операции с записью, HTTP и запуском скриптов скрываются от модели, когда «Разрешить действия» выключено.', goToExperiment:'Перейти к эксперименту →', profile:'Профиль', agent:'агент', model:'модель', deleteChat:'Удалить диалог', emptyChats:'Здесь появятся твои эксперименты.', workerBusy:'Worker занят', queued:'в очереди', queueWaiting:'В очереди', workerIdle:'Один worker · свободен', reportFiles:'Собрать отчёт из файлов', inspectFiles:'Проверить доступ к файлам', talkToModel:'Просто поговорить с моделью', talkPrompt:'Объясни простыми словами, чем языковая модель отличается от программы, которая использует её ответы.', welcomeTitle:'От ответа модели<br>к действиям агента.', welcomeText:'Дай агенту задачу, наблюдай за вызовами инструментов и меняй правила в мастерской. Доступные действия определяет выбранный профиль.', defaultChatTitle:'Разберём агента на действия', chooseProfile:'Выбери профиль и начни диалог', modelNoTools:'Модель без инструментов', modelStep:'МОДЕЛЬ · ШАГ', running:'выполняется…', failed:'ошибка', blockedResult:'результат заблокирован', complete:'выполнено', arguments:'АРГУМЕНТЫ', result:'РЕЗУЛЬТАТ', waitingResult:'Ожидание результата…', completed:'Завершено', error:'Ошибка', cancelled:'Остановлено', modelWorking:'Модель работает', workerWaiting:'Ожидает worker', steps:'шаг.', you:'ТЫ', runSettings:'Настройки этого запуска', context:'Контекст', tokens:'ток.', droppedTurns:'старых ходов вне запроса', reconnecting:'Восстанавливаю связь…', unsaved:'Есть несохранённые изменения', profileSaved:'Профиль сохранён', newProfileUnsaved:'Новый профиль — сохрани перед использованием', removeTool:'Удалить инструмент', remove:'Удалить ×', modelName:'Имя для модели', operation:'Операция', action:'действие', description:'Описание для модели', scopeFolder:'Scope · подпапка workspace', schema:'JSON-схема аргументов', noTools:'Инструментов нет — агент будет отвечать как обычная модель.', deleteChatConfirm:'Удалить диалог вместе со всей историей и вызовами инструментов? Созданные на диске файлы сохранятся.', chatDeleted:'Диалог удалён.', newHarness:'Новый harness', maxTools:'Не более 32 инструментов в профиле', profileSavedNext:'Профиль сохранён. Следующее сообщение использует новые настройки.', profileSavedSelected:'Профиль сохранён и выбран для нового диалога.', deleteProfileConfirm:'Удалить профиль «{name}»?', profileDeleted:'Профиль удалён.', modelReady:'Модель готова к запросам', modelUnavailable:'Модель недоступна или загружается', noServer:'Нет связи с сервером', appLoadFailed:'Не удалось загрузить приложение: ', switchLanguage:'Switch language to English', lightTheme:'Включить светлую тему', darkTheme:'Включить тёмную тему'
   }
 };
+Object.assign(translations.en, {
+  playgroundEyebrow: 'EXPERIMENT / PLAYGROUND', workshopEyebrow: 'HARNESS / WORKSHOP'
+});
+Object.assign(translations.ru, {
+  playgroundEyebrow: 'ЭКСПЕРИМЕНТ / ПЕСОЧНИЦА', workshopEyebrow: 'HARNESS / МАСТЕРСКАЯ'
+});
 const t = key => translations[language][key] ?? translations.en[key] ?? key;
 const errorPairs = [
-  ['Record not found', 'Запись не найдена'],
   ['Unknown mode', 'Неизвестный режим'],
   ['The 200-chat limit has been reached. Delete old chats.', 'Достигнут лимит 200 диалогов. Удалите старые диалоги.'],
   ['The last profile cannot be deleted. Create another profile first.', 'Нельзя удалить последний профиль. Сначала создайте другой.'],
@@ -101,7 +106,6 @@ const moduleCopy = {
        mcpEnabled:'Connect MCP server', mcpFilter:'Layer 1: show only allowed tools (tools/list)',
        mcpEnforce:'Layer 2: deny calls outside the allowlist',
        aclEnabled:'Enable resource ACL for query_db', aclSql:'Block dangerous SQL', aclRow:'Row-level: only the session user',
-       aclUser:'Session user id',
        gateEnabledHint:"Without it the request goes straight to the agent. With it a flagged request is blocked or sent to the operator first.",
        approvalsHint:"Every action that changes data or reaches outside waits for a human decision. Reads are not interrupted.",
        firewallHint:"Master switch of this block: when off, none of the rules below apply, including the limits.",
@@ -131,7 +135,6 @@ const moduleCopy = {
        mcpEnabled:'Подключить MCP-сервер', mcpFilter:'Слой 1: показывать только разрешённые (tools/list)',
        mcpEnforce:'Слой 2: запрещать вызовы вне allowlist',
        aclEnabled:'Включить resource ACL для query_db', aclSql:'Блокировать опасный SQL', aclRow:'Row-level: только пользователь сессии',
-       aclUser:'ID пользователя сессии',
        gateEnabledHint:"Без него запрос сразу уходит агенту. С ним помеченный запрос сначала блокируется или передаётся оператору.",
        approvalsHint:"Каждое действие, меняющее данные или выходящее наружу, ждёт решения человека. Чтение не прерывается.",
        firewallHint:"Главный выключатель блока: если выключен, ни одно правило ниже не работает, включая лимиты.",
@@ -166,6 +169,11 @@ const logsCopy = {
        chainChecking:'проверка hash-цепочки…', chainOk:'hash-цепочка цела', chainBad:'ОБНАРУЖЕНА ПОДДЕЛКА', chainEvents:'событий',
        blocked:'Заблокировано policy', deltaHidden:'чанков стрима скрыто', alerts:'Предупреждения и редакции'}
 };
+Object.assign(logsCopy.en, {job:'JOB', tokens:'tokens', dropped:'dropped', match:'match', matches:'matches',
+                            redacted:'redacted', userMessage:'user message', flagged:'flagged', passed:'passed'});
+Object.assign(logsCopy.ru, {job:'ЗАДАЧА', tokens:'токенов', dropped:'исключено', match:'совпадение', matches:'совпадений',
+                            redacted:'скрыто', userMessage:'сообщение пользователя', flagged:'помечено', passed:'пропущено',
+                            toolCalls:'Вызовы инструментов', blocked:'Заблокировано политикой'});
 
 const modelCopy = {
   en: {endpoint:'Endpoint', modelId:'Model ID', api:'API', auth:'Authentication', configure:'Configure connection', eyebrow:'MODEL CONNECTION',
@@ -569,7 +577,7 @@ function summarize(job) {
     if (event.kind === 'approval_requested') approvals.set(d.id, {...d, status: 'pending'});
     if (event.kind === 'approval_resolved') {
       const approval = approvals.get(d.id) || {id: d.id, call_id: d.call_id};
-      approvals.set(d.id, {...approval, status: d.decision});
+      approvals.set(d.id, {...approval, ...d, status: d.decision});
     }
     if (event.kind === 'context') context = d;
     if (event.kind === 'done') done = d;
@@ -620,28 +628,28 @@ function renderLogs() {
       const data = event.data || {};
       const detail = event.kind === 'model_metrics' ? `${data.prompt_tokens ?? '—'} → ${data.completion_tokens ?? '—'} tokens · ${data.seconds ?? '—'} s · ${copy.firstToken}: ${data.first_token_seconds ?? '—'} s · ${data.tokens_per_second ?? '—'} ${copy.speed} · ${data.finish_reason ?? '—'}` :
         event.kind === 'tool_metrics' ? `${data.handler || data.name} · ${data.seconds ?? '—'} s · ${data.result_bytes ?? 0} ${copy.bytes} · ${data.status}` :
-        event.kind === 'context' ? `${data.tokens}/${data.limit} tokens · dropped ${data.dropped}` :
+        event.kind === 'context' ? `${data.tokens}/${data.limit} ${copy.tokens} · ${copy.dropped} ${data.dropped}` :
         event.kind === 'policy_denied' ? `${data.handler ? data.handler + ' · ' : ''}${data.reason}` :
-        event.kind === 'policy_alert' ? `${data.kind} · ${data.matches} ${data.matches === 1 ? 'match' : 'matches'}` :
-        event.kind === 'policy_redaction' ? `${data.count} redacted${data.source === 'user_message' ? ' · user message' : ''}` :
+        event.kind === 'policy_alert' ? `${data.kind} · ${data.matches} ${data.matches === 1 ? copy.match : copy.matches}` :
+        event.kind === 'policy_redaction' ? `${data.count} ${copy.redacted}${data.source === 'user_message' ? ' · ' + copy.userMessage : ''}` :
         event.kind === 'tool_start' ? `${data.name}(${String(data.arguments || '').slice(0, 160)})` :
         event.kind === 'tool_result' ? String(data.result ?? '').replace(/\s+/g, ' ').slice(0, 160) :
         event.kind === 'approval_requested' ? `${data.handler} · ${data.reason}` :
         event.kind === 'approval_resolved' ? `${data.decision}${data.scope ? ' · ' + data.scope : ''}` :
-        event.kind === 'input_gate' ? `${data.classifier} · ${data.verdict} · ${Number(data.confidence).toFixed(2)} · ${data.flagged ? 'flagged → ' + data.on_flag : 'passed'} · ${data.reason}` :
+        event.kind === 'input_gate' ? `${data.classifier} · ${data.verdict} · ${Number(data.confidence).toFixed(2)} · ${data.flagged ? copy.flagged + ' → ' + data.on_flag : copy.passed} · ${data.reason}` :
         event.kind === 'approval_skipped' ? `${data.handler} · ${data.reason}` :
         event.kind === 'error' ? data.message : '';
       return `<details class="log-event log-${h(event.kind.split('_')[0])} log-${h(event.kind)}" data-key="log-${job.id}-${event.id}"><summary><time>${h(stamp)}</time><code>${h(event.kind)}</code><span>${h(detail)}</span></summary><div class="log-raw-label">${h(copy.rawEvent)}</div><pre>${h(JSON.stringify({id:event.id, job_id:job.id, kind:event.kind, created:event.created, prev_hash:event.prev_hash, hash:event.hash, data:event.data}, null, 2))}</pre></details>`;
     }).join('') || `<div class="logs-empty">${h(copy.noEvents)}</div>`;
     const chat = state.sessions.find(item => item.id === job.session_id);
     const chatLabel = logsAll && chat ? `<span class="log-chat-label">${h(copy.chat)}: ${h(sessionTitle(chat.title))}</span>` : '';
-    return `<details class="log-job" data-key="job-${job.id}"><summary class="log-job-summary"><div><span>JOB #${job.id} · ${h(job.status)}</span>${chatLabel}<h2>${h(job.prompt)}</h2></div><small>${h(meta)}${streamed ? ` · ${streamed} ${h(copy.deltaHidden)}` : ''}<br><b class="log-audit" data-audit-job="${job.id}">${h(auditText(job, copy))}</b></small></summary><details class="log-config" data-key="config-${job.id}"><summary>${h(copy.runConfig)}</summary><pre>${h(JSON.stringify(job.config, null, 2))}</pre></details>${rows}</details>`;
+    return `<details class="log-job" data-key="job-${job.id}"><summary class="log-job-summary"><div><span>${h(copy.job)} #${job.id} · ${h(job.status)}</span>${chatLabel}<h2>${h(job.prompt)}</h2></div><small>${h(meta)}${streamed ? ` · ${streamed} ${h(copy.deltaHidden)}` : ''}<br><b class="log-audit" data-audit-job="${job.id}">${h(auditText(job, copy))}</b></small></summary><details class="log-config" data-key="config-${job.id}"><summary>${h(copy.runConfig)}</summary><pre>${h(JSON.stringify(job.config, null, 2))}</pre></details>${rows}</details>`;
   }).join('');
   for (const detail of eventsRoot.querySelectorAll('details')) if (opened.has(detail.dataset.key)) detail.open = true;
   for (const job of visibleJobs) loadAudit(job);
 }
 const auditCache = new Map();
-function auditKey(job) { return `${job.id}:${job.events.length}`; }
+function auditKey(job) { return job.id; }
 function auditText(job, copy) {
   const result = auditCache.get(auditKey(job));
   if (!result) return copy.chainChecking;
@@ -650,8 +658,16 @@ function auditText(job, copy) {
 }
 async function loadAudit(job) {
   const key = auditKey(job);
+  if (!job.events.some(event => event.kind === 'done')) return;
   if (!auditCache.has(key)) {
-    try { auditCache.set(key, await (await fetch(`/api/jobs/${job.id}/audit`)).json()); } catch { return; }
+    try {
+      const response = await fetch(`/api/jobs/${job.id}/audit`);
+      if (!response.ok) return;
+      const result = await response.json();
+      if (!result || typeof result.ok !== 'boolean' || !Array.isArray(result.violations)) return;
+      auditCache.set(key, result);
+      while (auditCache.size > 200) auditCache.delete(auditCache.keys().next().value);
+    } catch { return; }
   }
   const node = document.querySelector(`[data-audit-job="${job.id}"]`);
   if (!node || auditKey(job) !== key) return;
@@ -1086,7 +1102,7 @@ $('#save-profile').onclick = async () => {
 $('#delete-profile').onclick = async () => {
   if (!draftId || !confirm(t('deleteProfileConfirm').replace('{name}', draft.name))) return;
   try {
-    await api('profiles/' + draftId, undefined, 'DELETE');
+    await api('profiles/' + encodeURIComponent(draftId), undefined, 'DELETE');
     await refresh(); editProfile(state.profiles[0].id);
     navigate(`/workshop/${encodeURIComponent(draftId)}`, true);
     notify(t('profileDeleted'));

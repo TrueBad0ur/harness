@@ -9,6 +9,7 @@
   --accent:#365cf5;
   --accent-dark:#edf1ff;
   --red:#b42318;
+  --green:#3fa66a;
   --yellow:#d98c14;
   --input:#f8f9fc;
   --label:#475467;
@@ -44,6 +45,7 @@
   --accent:#7c9cff;
   --accent-dark:#202b49;
   --red:#ff8a80;
+  --green:#66d08b;
   --yellow:#f6bd60;
   --input:#111620;
   --label:#bdc6d5;
@@ -838,12 +840,6 @@ progress::-moz-progress-bar{
 .module-panel h2{
   margin:7px 0 6px
 }
-.module-switches{
-  display:flex;
-  flex-wrap:wrap;
-  gap:11px 24px;
-  margin:20px 0
-}
 .approval-rules-heading{
   display:flex;
   justify-content:space-between;
@@ -996,7 +992,6 @@ input[type=checkbox]{
   gap:0 14px
 }
 .tool-config label{
-  font-size:10px;
   margin:12px 0 6px
 }
 .tool-config input,.tool-config select{
@@ -1005,9 +1000,6 @@ input[type=checkbox]{
 .tool-config label:not(.switch-label)>input,
 .tool-config label:not(.switch-label)>select{
   margin-top:9px
-}
-.tool-description{
-  font-size:11px!important
 }
 .schema{
   margin-top:12px;
@@ -1888,9 +1880,6 @@ code{
 }
 .tool-help{
   margin:4px 0 12px
-}
-.tool-help b{
-  color:var(--text,inherit)
 }
 
 .session-item{
