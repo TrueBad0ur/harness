@@ -65,6 +65,20 @@ class PublicConfigurationTest(unittest.TestCase):
             self.assertIn('scripts/check_browser.py', readme)
             self.assertIn('Playwright', readme)
 
+    def test_sync_includes_documentation_assets(self):
+        sync = (ROOT / 'scripts' / 'sync.sh').read_text(encoding='utf-8')
+        self.assertIn('app mcp-server tests examples docs scripts', sync)
+
+    def test_mcp_runtime_is_minimal_and_non_root(self):
+        dockerfile = (ROOT / 'mcp-server' / 'app' / 'Dockerfile').read_text(encoding='utf-8')
+        server = (ROOT / 'mcp-server' / 'app' / 'server.py').read_text(encoding='utf-8')
+        requirements = (ROOT / 'mcp-server' / 'app' / 'requirements.txt').read_text(encoding='utf-8')
+        self.assertIn('USER 1000:1000', dockerfile)
+        self.assertNotIn('reload=True', server)
+        self.assertNotIn("@app.get('/sse')", server)
+        self.assertNotIn('pytz', requirements)
+        self.assertNotIn('mcp==', requirements)
+
 
 if __name__ == '__main__':
     unittest.main()

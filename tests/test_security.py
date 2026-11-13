@@ -30,12 +30,12 @@ class SecurityTest(unittest.TestCase):
             connection._public_connection(('example.test', 443), 1, None)
 
     def test_host_allowlist_blocks_dns_rebinding_before_origin_check(self):
-        allowed = {'localhost', '127.0.0.1', '10.10.10.20'}
-        self.assertIsNone(request_policy('10.10.10.20:18081',
-                                         'http://10.10.10.20:18081', allowed))
+        allowed = {'localhost', '127.0.0.1', 'harness.example'}
+        self.assertIsNone(request_policy('harness.example:18081',
+                                         'http://harness.example:18081', allowed))
         self.assertEqual(request_policy('evil.example:18081',
                                         'http://evil.example:18081', allowed)[0], 421)
-        self.assertEqual(request_policy('10.10.10.20:18081',
+        self.assertEqual(request_policy('harness.example:18081',
                                         'http://evil.example:18081', allowed)[0], 403)
         self.assertIsNone(request_policy('forwarded.example:18081',
                                          'http://forwarded.example:18081', {'*'}))
@@ -318,6 +318,9 @@ class SecurityTest(unittest.TestCase):
 
             def finish(self, *_args, **_kwargs):
                 pass
+
+            def model_api_key(self, _connection):
+                return None
 
         store = FakeStore()
         job = dict(id=1, session_id='s', prompt='hello', mode='chat', config=default_config())

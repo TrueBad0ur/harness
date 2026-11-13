@@ -146,7 +146,7 @@ class LocalizationAssetsTest(unittest.TestCase):
         self.assertIn('id="internals-pipeline"', html)
         self.assertIn('const internalsSteps =', script)
         self.assertIn('<tool_call>', script)
-        self.assertIn("actor:{en:'LLAMA.CPP'", script)
+        self.assertIn("actor:{en:'MODEL API'", script)
         self.assertIn('.internals-actors', style)
         self.assertIn('function advanceInternals', script)
         self.assertIn("setTab('internals')", script)

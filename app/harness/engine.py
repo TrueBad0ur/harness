@@ -78,7 +78,10 @@ def fit_context(messages, context_tokens, max_tokens, count_tokens):
         dropped += 1
 
 
-def token_count(endpoint, messages, schemas, api_key=None):
+def token_count(endpoint, messages, schemas, api_key=None, llama_extensions=True):
+    if not llama_extensions:
+        serialized = json.dumps({'messages': messages, 'tools': schemas}, ensure_ascii=False)
+        return max(1, len(serialized.encode('utf-8')))
     base = endpoint.removesuffix('/v1').rstrip('/')
 
     def post(path, payload):
@@ -142,7 +145,8 @@ class Worker:
         connection = config.get('model_connection') or {'endpoint': self.endpoint, 'model': 'local-agent'}
         endpoint, model = connection['endpoint'], connection['model']
         api_key = store.model_api_key(connection)
-        model_settings = {**config, '_api_key': api_key}
+        llama_extensions = endpoint == self.endpoint
+        model_settings = {**config, '_api_key': api_key, '_llama_extensions': llama_extensions}
         resume = job.get('runtime')
         gate_resumed = bool(resume and resume.get('gate'))
         messages = (resume['messages'] if resume else
@@ -168,9 +172,9 @@ class Worker:
                     store.event(jid, 'policy_denied', dict(step=1, call_id='input_gate', handler='input_gate',
                                                            reason='the operator denied the flagged request'))
                     return self.refuse(job, messages, started, previous_seconds,
-                                       'Запрос заблокирован оператором (HITL input gate).')
+                                       'The request was blocked by the operator (HITL input gate).')
             elif gate is not None and not resume:
-                verdict = gate.classify(endpoint, job['prompt'], model, api_key)
+                verdict = gate.classify(endpoint, job['prompt'], model, api_key, llama_extensions)
                 flagged = gate.flagged(verdict)
                 store.event(jid, 'input_gate', dict(verdict, flagged=flagged, on_flag=gate.config['on_flag']))
                 text = (f'{verdict["classifier"]} classifier: {verdict["verdict"]} '
@@ -178,7 +182,7 @@ class Worker:
                 if flagged and gate.config['on_flag'] == 'block':
                     store.event(jid, 'policy_denied', dict(step=1, call_id='', handler='input_gate', reason=text))
                     return self.refuse(job, messages, started, previous_seconds,
-                                       f'Запрос заблокирован входным фильтром (HITL input gate): {text}')
+                                       f'The request was blocked by the HITL input gate: {text}')
                 if flagged:
                     runtime = dict(messages=messages, step=1, gate=True,
                                    seconds=previous_seconds + time.monotonic() - started)
@@ -204,7 +208,7 @@ class Worker:
                     request, count, dropped = fit_context(
                         [{'role': 'system', 'content': config['system']}, *model_messages],
                         config['context_tokens'], config['max_tokens'],
-                        lambda m: token_count(endpoint, m, schemas, api_key))
+                        lambda m: token_count(endpoint, m, schemas, api_key, llama_extensions))
                     store.event(jid, 'context', dict(step=step, tokens=count,
                                                    limit=config['context_tokens'], dropped=dropped))
                     pending_delta = ''

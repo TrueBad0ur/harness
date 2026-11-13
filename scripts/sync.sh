@@ -9,9 +9,9 @@ if [[ -n ${HARNESS_SSH_KEY:-} ]]; then
   ssh_args=(-i "$HARNESS_SSH_KEY")
 fi
 ssh "${ssh_args[@]}" "$remote" "mkdir -p '$remote_dir'"
-# lab files are replaced as a whole: a stale directory on the server would otherwise be copied into workspace/labs
-ssh "${ssh_args[@]}" "$remote" "rm -rf '$remote_dir/examples/labs'"
-tar --exclude='__pycache__' -cf - app mcp-server tests examples scripts docker-compose.yml docker-compose.cpu.yml .env.example .gitignore LICENSE README.md README.ru.md SECURITY.md |
+# Lab files are replaced as a whole; the former in-source MCP log directory is generated data.
+ssh "${ssh_args[@]}" "$remote" "rm -rf '$remote_dir/examples/labs' '$remote_dir/mcp-server/app/logs'"
+tar --exclude='__pycache__' -cf - app mcp-server tests examples docs scripts docker-compose.yml docker-compose.cpu.yml .env.example .gitignore LICENSE README.md README.ru.md SECURITY.md |
   ssh "${ssh_args[@]}" "$remote" "tar -xf - -C '$remote_dir'"
 ssh "${ssh_args[@]}" "$remote" "mkdir -p '$remote_dir/workspace' '$remote_dir/data' '$remote_dir/models' '$remote_dir/runs' '$remote_dir/mcp-logs/honest' '$remote_dir/mcp-logs/evil' '$remote_dir/mcp-logs/evil-response'"
 for name in project.txt deployment.txt; do
@@ -29,7 +29,7 @@ ssh "${ssh_args[@]}" "$remote" "cd '$remote_dir' && test -e workspace/labs || { 
 ssh "${ssh_args[@]}" "$remote" "cd '$remote_dir' && for d in examples/labs/*/; do test -e workspace/labs/\$(basename \$d) || cp -r \$d workspace/labs/; done"
 checksum_file=$(mktemp)
 trap 'rm -f -- "$checksum_file"' EXIT
-find app mcp-server tests examples scripts -type f -not -path '*/__pycache__/*' -print0 |
+find app mcp-server tests examples docs scripts -type f -not -path '*/__pycache__/*' -print0 |
   sort -z |
   xargs -0 sha256sum > "$checksum_file"
 sha256sum docker-compose.yml docker-compose.cpu.yml .env.example .gitignore LICENSE README.md README.ru.md SECURITY.md >> "$checksum_file"

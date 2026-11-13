@@ -20,12 +20,6 @@ API_KEY_NAME = "X-API-Key"
 PORT = int(os.getenv("PORT", "8000"))
 HOST = "0.0.0.0"
 
-# CORS settings
-CORS_ORIGINS = [
-    "http://localhost:8000",
-    "http://127.0.0.1:8000",
-]
-
 # Timeouts
 COMMAND_TIMEOUT = 30  # seconds for shell commands
 MAX_RANDOM_NUMBERS = 100  # maximum count for random number generation

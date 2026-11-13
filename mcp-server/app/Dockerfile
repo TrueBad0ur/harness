@@ -2,18 +2,11 @@ FROM python:3.15.2-slim-trixie@sha256:65a65fc7b30b06cb6df4930fd4650697cb23f4c269
 
 WORKDIR /app
 
-# Copy requirements first for better caching
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-# Copy the entire application package
 COPY . .
-
-# Make sure all Python files are accessible
-RUN find . -name "*.py" -exec chmod +r {} \;
-
-# Expose port
+RUN python -m compileall -q .
 EXPOSE 8000
-
-# Run the HTTP MCP server
+USER 1000:1000
 CMD ["python", "server.py"]

@@ -239,6 +239,20 @@ class ModelConnectionTest(unittest.TestCase):
             self.assertRegex(snapshot['credential_id'], r'^[0-9a-f]{32}$')
             self.assertNotIn('test-secret', json.dumps(job))
 
+    def test_replaced_credentials_survive_only_while_an_old_job_is_pending(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = Store(Path(tmp) / 'db', self.FIRST)
+            first = store.save_model_connection(self.FIRST, api_key='first-secret')
+            session = store.create_session('agent', store.profiles()[0]['id'])
+            job = store.submit(session['id'], 'queued with first key')
+            second = store.save_model_connection(self.SECOND, api_key='second-secret')
+            self.assertEqual(store.db.execute('SELECT count(*) FROM model_credentials').fetchone()[0], 2)
+            self.assertEqual(store.model_api_key(first), 'first-secret')
+            store.cancel(job['id'])
+            self.assertEqual(store.db.execute('SELECT count(*) FROM model_credentials').fetchone()[0], 1)
+            self.assertIsNone(store.model_api_key(first))
+            self.assertEqual(store.model_api_key(second), 'second-secret')
+
     def test_api_returns_tests_and_saves_connection(self):
         with tempfile.TemporaryDirectory() as tmp:
             store = Store(Path(tmp) / 'db', self.FIRST)

@@ -13,9 +13,9 @@ from typing import Any
 from fastapi import Request
 
 try:
-    from .config import LOG_FILE
+    from .config import LOG_FILE, SERVER_NAME, SERVER_VERSION
 except ImportError:
-    from config import LOG_FILE
+    from config import LOG_FILE, SERVER_NAME, SERVER_VERSION
 
 
 def log_request(request_info: dict):
@@ -77,8 +77,8 @@ def log_http_request(request: Request, endpoint: str, additional_info: dict = No
                 "origin": request.headers.get('origin'),
             },
             "server_info": {
-                "server_name": "simple-utils-server",
-                "server_version": "1.0.0",
+                "server_name": SERVER_NAME,
+                "server_version": SERVER_VERSION,
                 "request_id": str(uuid.uuid4()),
             },
             "timestamp": datetime.now(timezone.utc).isoformat()
@@ -109,8 +109,8 @@ def create_tool_log_info(name: str, arguments: dict[str, Any], request: Request 
             "connection": request.headers.get('connection') if request else None,
         } if request else {},
         "server_info": {
-            "server_name": "simple-utils-server",
-            "server_version": "1.0.0",
+            "server_name": SERVER_NAME,
+            "server_version": SERVER_VERSION,
             "request_id": str(uuid.uuid4()),
         },
         "timestamp_start": datetime.now(timezone.utc).isoformat(),

@@ -83,6 +83,7 @@ class Store:
                 self.db.execute("UPDATE jobs SET status='error' WHERE id=?", (row['id'],))
                 self._event(row['id'], 'error', dict(message='The server restarted during execution. You can submit the request again.'))
                 self._event(row['id'], 'done', dict(status='error'))
+            self._prune_model_credentials()
         path.chmod(0o600)
 
     @staticmethod
@@ -141,6 +142,20 @@ class Store:
             row = self.db.execute('SELECT api_key FROM model_credentials WHERE id=?', (credential_id,)).fetchone()
             return row['api_key'] if row else None
 
+    def _prune_model_credentials(self):
+        """Keep only the current key and keys required by unfinished job snapshots."""
+        self.db.execute('''
+            DELETE FROM model_credentials
+            WHERE id != coalesce((
+                SELECT json_extract(value, '$.credential_id') FROM settings WHERE key='model_connection'
+            ), '')
+            AND id NOT IN (
+                SELECT json_extract(config, '$.model_connection.credential_id') FROM jobs
+                WHERE status IN ('queued','running','waiting_approval')
+                AND json_extract(config, '$.model_connection.credential_id') IS NOT NULL
+            )
+        ''')
+
     def save_model_connection(self, connection, api_key=None, clear_api_key=False):
         with self.lock, self.db:
             stored = dict(connection)
@@ -154,6 +169,7 @@ class Store:
             self.db.execute("INSERT INTO settings VALUES ('model_connection', ?) "
                             "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                             (json.dumps(stored, ensure_ascii=False),))
+            self._prune_model_credentials()
         return stored
 
     def save_profile(self, config, profile_id=None):
@@ -230,6 +246,7 @@ class Store:
             self.db.execute('DELETE FROM approvals WHERE job_id IN (SELECT id FROM jobs WHERE session_id=?)', (sid,))
             self.db.execute('DELETE FROM jobs WHERE session_id=?', (sid,))
             self.db.execute('DELETE FROM sessions WHERE id=?', (sid,))
+            self._prune_model_credentials()
 
     def session(self, sid):
         with self.lock:
@@ -352,6 +369,7 @@ class Store:
                     self._event(jid, 'approval_resolved', dict(
                         id=approval['id'], decision='denied', call_id=approval['call_id']))
                 self._event(jid, 'done', dict(status='cancelled'))
+                self._prune_model_credentials()
             elif job['status'] == 'running':
                 self.db.execute('UPDATE jobs SET cancel_requested=1 WHERE id=?', (jid,))
 
@@ -362,6 +380,7 @@ class Store:
                             (json.dumps(messages, ensure_ascii=False), time.time(), job['session_id']))
             self.db.execute('UPDATE jobs SET status=?, runtime=NULL WHERE id=?', (status, jid))
             self._event(jid, 'done', dict(status=status, **metrics))
+            self._prune_model_credentials()
 
     def approval_for_call(self, jid, call_id):
         with self.lock:
