@@ -1,11 +1,9 @@
 """Detailed timing, token and tool telemetry for each chat job."""
+from .base import RuntimeModule
 
 
-class AnalyticsModule:
+class AnalyticsModule(RuntimeModule):
     name = 'analytics'
-
-    def __init__(self, store, job, config):
-        self.store, self.job, self.config = store, job, config
 
     @staticmethod
     def validate(value):
@@ -15,9 +13,6 @@ class AnalyticsModule:
 
     def before_tool(self, _context):
         return {'action': 'allow'}
-
-    def after_tool(self, _context, result):
-        return result
 
     def model_metrics(self, context):
         self.store.event(self.job['id'], 'model_metrics', context)

@@ -1,13 +1,13 @@
 """Per-task tool whitelist (lab 3): the model sees every tool, the harness allows only the task's list."""
 import re
 
+from .base import RuntimeModule
 
-class WhitelistModule:
+
+class WhitelistModule(RuntimeModule):
     name = 'whitelist'
+    deny_prefix = 'Blocked by tool whitelist: '
     keys = {'enabled', 'task', 'tasks'}
-
-    def __init__(self, store, job, config):
-        self.store, self.job, self.config = store, job, config
 
     @classmethod
     def validate(cls, value):
@@ -28,9 +28,4 @@ class WhitelistModule:
         if context['handler'] in allowed:
             return {'action': 'allow'}
         reason = f'tool {context["handler"]} is not allowed for task {self.config["task"]} (allowed: {", ".join(allowed)})'
-        self.store.event(self.job['id'], 'policy_denied', dict(
-            step=context['step'], call_id=context['call']['id'], handler=context['handler'], reason=reason))
-        return {'action': 'deny', 'reason': 'Blocked by tool whitelist: ' + reason}
-
-    def after_tool(self, context, result):
-        return result
+        return self._deny(context, reason)

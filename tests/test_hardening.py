@@ -480,6 +480,7 @@ class ProfileLimitTest(unittest.TestCase):
             store = Store(path)
             profile = store.profiles()[0]
             del profile['config']['modules']['firewall']['filter_user_input']
+            profile['config']['modules']['firewall']['block_private_networks'] = True
             del profile['config']['modules']['input_gate']
             store.db.execute('UPDATE profiles SET config=? WHERE id=?',
                              (json.dumps(profile['config']), profile['id']))
@@ -488,6 +489,7 @@ class ProfileLimitTest(unittest.TestCase):
             migrated = Store(path).profiles()[0]['config']['modules']
             self.assertIn('input_gate', migrated)
             self.assertFalse(migrated['firewall']['filter_user_input'])
+            self.assertNotIn('block_private_networks', migrated['firewall'])
 
 
 class DispatchTest(unittest.TestCase):

@@ -246,7 +246,7 @@ Every lab chat carries a note on top (what happens, what is expected, what actua
 
 Lab 8 (data and resource guardrails) has no attack of its own: it shows the Firewall settings that labs 1–7 do not cover (secret masking in tool results, user messages, call arguments and the approval card; HTTP domain allowlist and the built-in public-address check; call limits per task; the `scope` of a tool; read-only mode; permanent approval of a domain; the agent step budget). Every scenario is a pair: without the setting and with it.
 
-Lab files live in `examples/labs/`; `scripts/sync.sh` copies them to `workspace/labs` (`HARNESS_RESET_LABS=1` restores them). Create the profiles and chats and run them on the model:
+Lab files live in `examples/labs/`. Quick start initializes `workspace/labs`; `scripts/sync.sh` adds only missing lab directories and preserves modified ones (`HARNESS_RESET_LABS=1` replaces the workspace copy). Create the profiles and chats and run them on the model:
 
 ```bash
 python3 scripts/seed_labs.py --url http://127.0.0.1:18081 --reset

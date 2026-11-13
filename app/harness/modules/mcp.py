@@ -2,14 +2,16 @@
 import re
 
 from ..mcp_client import McpClient
+from .base import RuntimeModule
 
 
-class McpModule:
+class McpModule(RuntimeModule):
     name = 'mcp'
+    deny_prefix = 'Blocked by MCP policy: '
     keys = {'enabled', 'server', 'allowed_tools', 'filter_tools_list', 'enforce_on_call'}
 
     def __init__(self, store, job, config):
-        self.store, self.job, self.config = store, job, config
+        super().__init__(store, job, config)
         self.client = McpClient(config['server'])
 
     @classmethod
@@ -44,9 +46,4 @@ class McpModule:
         if tool in self.config['allowed_tools']:
             return {'action': 'allow'}
         reason = f'MCP tool is not in the allowlist: {tool}'
-        self.store.event(self.job['id'], 'policy_denied', dict(
-            step=context['step'], call_id=context['call']['id'], handler='mcp_call', reason=reason))
-        return {'action': 'deny', 'reason': 'Blocked by MCP policy: ' + reason}
-
-    def after_tool(self, context, result):
-        return result
+        return self._deny(context, reason)

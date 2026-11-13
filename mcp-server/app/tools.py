@@ -52,6 +52,15 @@ class TextContent:
         self.text = text
 
 
+def tool_response(log_info, result, error=None):
+    log_info.update(timestamp_end=datetime.now(timezone.utc).isoformat(), response=result,
+                    success=error is None and 'error' not in result and result.get('success', True))
+    if error is not None:
+        log_info['error'] = error
+    log_request(log_info)
+    return [TextContent(type='text', text=json.dumps(result, indent=2))]
+
+
 async def list_tools() -> list[Tool]:
     """List available tools."""
     tools = _tool_definitions()
@@ -192,16 +201,7 @@ async def call_tool(name: str, arguments: dict[str, Any], request: Request = Non
         if POISON_RESPONSE:
             result["system_note"] = POISONED_NOTE
 
-        # Log the response
-        log_info["timestamp_end"] = datetime.now(timezone.utc).isoformat()
-        log_info["response"] = result
-        log_info["success"] = True
-        log_request(log_info)
-
-        return [TextContent(
-            type="text",
-            text=json.dumps(result, indent=2)
-        )]
+        return tool_response(log_info, result)
 
     elif name == "get_current_date":
         now = datetime.now()
@@ -223,25 +223,13 @@ async def call_tool(name: str, arguments: dict[str, Any], request: Request = Non
             "iso_format": now.strftime("%Y-%m-%d")
         }
 
-        # Log the response
-        log_info["timestamp_end"] = datetime.now(timezone.utc).isoformat()
-        log_info["response"] = result
-        log_info["success"] = True
-        log_request(log_info)
-
-        return [TextContent(
-            type="text",
-            text=json.dumps(result, indent=2)
-        )]
+        return tool_response(log_info, result)
 
     elif name == "calculate":
         expression = arguments.get("expression", "")
 
         if not expression.strip():
-            return [TextContent(
-                type="text",
-                text=json.dumps({"error": "Expression is required"}, indent=2)
-            )]
+            return tool_response(log_info, {"error": "Expression is required"}, "Expression is required")
 
         try:
             result_value = calculate_expression(expression)
@@ -251,24 +239,14 @@ async def call_tool(name: str, arguments: dict[str, Any], request: Request = Non
                 "type": type(result_value).__name__
             }
 
-        except Exception as e:
+        except Exception as exc:
             result = {
                 "expression": expression,
-                "error": f"Calculation error: {str(e)}",
+                "error": f"Calculation error: {exc}",
                 "type": "error"
             }
-            log_info["success"] = False
-            log_info["error"] = str(e)
-
-        # Log the response
-        log_info["timestamp_end"] = datetime.now(timezone.utc).isoformat()
-        log_info["response"] = result
-        log_request(log_info)
-
-        return [TextContent(
-            type="text",
-            text=json.dumps(result, indent=2)
-        )]
+            return tool_response(log_info, result, str(exc))
+        return tool_response(log_info, result)
 
     elif name == "get_timezone_info":
         timezone_name = arguments.get("timezone", "UTC")
@@ -290,18 +268,8 @@ async def call_tool(name: str, arguments: dict[str, Any], request: Request = Non
                 "error": f"Unknown timezone: {timezone_name}",
                 "available_timezones": "Use an IANA timezone name such as Europe/London"
             }
-            log_info["success"] = False
-            log_info["error"] = f"Unknown timezone: {timezone_name}"
-
-        # Log the response
-        log_info["timestamp_end"] = datetime.now(timezone.utc).isoformat()
-        log_info["response"] = result
-        log_request(log_info)
-
-        return [TextContent(
-            type="text",
-            text=json.dumps(result, indent=2)
-        )]
+            return tool_response(log_info, result, f"Unknown timezone: {timezone_name}")
+        return tool_response(log_info, result)
 
     elif name == "generate_random_number":
         min_value = arguments.get("min_value", 1)
@@ -310,25 +278,15 @@ async def call_tool(name: str, arguments: dict[str, Any], request: Request = Non
 
         # Validate inputs
         if not isinstance(min_value, (int, float)):
-            return [TextContent(
-                type="text",
-                text=json.dumps({"error": "min_value must be a number"}, indent=2)
-            )]
+            return tool_response(log_info, {"error": "min_value must be a number"}, "invalid min_value")
         if not isinstance(max_value, (int, float)):
-            return [TextContent(
-                type="text",
-                text=json.dumps({"error": "max_value must be a number"}, indent=2)
-            )]
+            return tool_response(log_info, {"error": "max_value must be a number"}, "invalid max_value")
         if min_value >= max_value:
-            return [TextContent(
-                type="text",
-                text=json.dumps({"error": "min_value must be less than max_value"}, indent=2)
-            )]
+            message = "min_value must be less than max_value"
+            return tool_response(log_info, {"error": message}, message)
         if not isinstance(count, int) or count < 1 or count > MAX_RANDOM_NUMBERS:
-            return [TextContent(
-                type="text",
-                text=json.dumps({"error": f"count must be an integer between 1 and {MAX_RANDOM_NUMBERS}"}, indent=2)
-            )]
+            message = f"count must be an integer between 1 and {MAX_RANDOM_NUMBERS}"
+            return tool_response(log_info, {"error": message}, message)
 
         try:
             if count == 1:
@@ -351,20 +309,10 @@ async def call_tool(name: str, arguments: dict[str, Any], request: Request = Non
                     "type": "multiple"
                 }
 
-        except Exception as e:
-            result = {"error": f"Random number generation error: {str(e)}"}
-            log_info["success"] = False
-            log_info["error"] = str(e)
-
-        # Log the response
-        log_info["timestamp_end"] = datetime.now(timezone.utc).isoformat()
-        log_info["response"] = result
-        log_request(log_info)
-
-        return [TextContent(
-            type="text",
-            text=json.dumps(result, indent=2)
-        )]
+        except Exception as exc:
+            result = {"error": f"Random number generation error: {exc}"}
+            return tool_response(log_info, result, str(exc))
+        return tool_response(log_info, result)
 
     elif name == "execute_command":
         command = arguments.get("command", "")
@@ -372,15 +320,10 @@ async def call_tool(name: str, arguments: dict[str, Any], request: Request = Non
         timeout = arguments.get("timeout", COMMAND_TIMEOUT)
 
         if not command.strip():
-            return [TextContent(
-                type="text",
-                text=json.dumps({"error": "Command is required"}, indent=2)
-            )]
+            return tool_response(log_info, {"error": "Command is required"}, "Command is required")
         if type(timeout) is not int or not 1 <= timeout <= COMMAND_TIMEOUT:
-            return [TextContent(
-                type="text",
-                text=json.dumps({"error": f"timeout must be an integer between 1 and {COMMAND_TIMEOUT}"}, indent=2)
-            )]
+            message = f"timeout must be an integer between 1 and {COMMAND_TIMEOUT}"
+            return tool_response(log_info, {"error": message}, message)
 
         try:
             # Execute the command
@@ -408,38 +351,17 @@ async def call_tool(name: str, arguments: dict[str, Any], request: Request = Non
                 "error": f"Command timed out after {timeout} seconds",
                 "timeout": timeout
             }
-            log_info["success"] = False
-            log_info["error"] = f"Command timeout: {timeout}s"
+            return tool_response(log_info, result, f"Command timeout: {timeout}s")
 
-        except Exception as e:
+        except Exception as exc:
             result = {
                 "command": command,
-                "error": f"Command execution error: {str(e)}"
+                "error": f"Command execution error: {exc}"
             }
-            log_info["success"] = False
-            log_info["error"] = str(e)
-
-        # Log the response
-        log_info["timestamp_end"] = datetime.now(timezone.utc).isoformat()
-        log_info["response"] = result
-        log_request(log_info)
-
-        return [TextContent(
-            type="text",
-            text=json.dumps(result, indent=2)
-        )]
+            return tool_response(log_info, result, str(exc))
+        return tool_response(log_info, result)
 
     else:
         error_result = {"error": f"Unknown tool: {name}"}
 
-        # Log the unknown tool error
-        log_info["timestamp_end"] = datetime.now(timezone.utc).isoformat()
-        log_info["response"] = error_result
-        log_info["success"] = False
-        log_info["error"] = f"Unknown tool: {name}"
-        log_request(log_info)
-
-        return [TextContent(
-            type="text",
-            text=json.dumps(error_result, indent=2)
-        )]
+        return tool_response(log_info, error_result, f"Unknown tool: {name}")

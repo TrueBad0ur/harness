@@ -67,6 +67,17 @@ class PublicConfigurationTest(unittest.TestCase):
             self.assertIn('mcp_call', readme)
             self.assertIn('scripts/check_browser.py', readme)
             self.assertIn('Playwright', readme)
+        self.assertIn('Quick start initializes', english)
+        self.assertIn('Quick start создаёт', russian)
+
+    def test_security_notes_cover_both_model_images_and_scan_scope(self):
+        security = (ROOT / 'SECURITY.md').read_text(encoding='utf-8')
+        gpu = (ROOT / 'docker-compose.yml').read_text(encoding='utf-8')
+        cpu = (ROOT / 'docker-compose.cpu.yml').read_text(encoding='utf-8')
+        for digest in [gpu.split('llama.cpp@sha256:', 1)[1].splitlines()[0],
+                       cpu.split('llama.cpp@sha256:', 1)[1].splitlines()[0]]:
+            self.assertIn(digest, security)
+        self.assertIn('CPU image was not included', security)
 
     def test_sync_includes_documentation_assets(self):
         sync = (ROOT / 'scripts' / 'sync.sh').read_text(encoding='utf-8')
