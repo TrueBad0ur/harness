@@ -48,12 +48,28 @@ class LoopTest(unittest.TestCase):
         self.assertEqual(payload['model'], 'qwen-custom')
         self.assertEqual(urlopen.call_args.args[0].headers['Authorization'], 'Bearer test-token')
 
+    def test_external_openai_payload_omits_llama_cpp_extensions(self):
+        response = io.BytesIO(json.dumps({'choices': [{'finish_reason': 'stop', 'message': {
+            'role': 'assistant', 'content': 'ok'}}]}).encode())
+        with patch('urllib.request.urlopen', return_value=response) as urlopen:
+            complete('https://provider.example/v1', [{'role': 'user', 'content': 'hi'}], tools=[],
+                     settings={'model_connection': {'model': 'remote'}, '_llama_extensions': False})
+        payload = json.loads(urlopen.call_args.args[0].data)
+        for key in ['top_k', 'seed', 'chat_template_kwargs']:
+            self.assertNotIn(key, payload)
+
     def test_token_count_uses_bearer_auth_for_template_and_tokenize(self):
         responses = [io.BytesIO(b'{"prompt":"hello"}'), io.BytesIO(b'{"tokens":[1,2]}')]
         with patch('urllib.request.urlopen', side_effect=responses) as urlopen:
             self.assertEqual(token_count('http://model/v1', [{'role': 'user', 'content': 'hi'}], [], 'test-token'), 2)
         self.assertEqual([call.args[0].headers['Authorization'] for call in urlopen.call_args_list],
                          ['Bearer test-token', 'Bearer test-token'])
+
+    def test_external_token_count_falls_back_without_llama_cpp_endpoints(self):
+        with patch('urllib.request.urlopen', side_effect=AssertionError('must not call llama.cpp endpoints')):
+            count = token_count('https://provider.example/v1', [{'role': 'user', 'content': 'hello'}], [],
+                                llama_extensions=False)
+        self.assertGreater(count, 0)
 
     def test_tool_result_returns_to_model(self):
         responses = [

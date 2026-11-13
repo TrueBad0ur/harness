@@ -89,7 +89,7 @@ Edit `.env` (every variable is optional; the defaults match the GPU quick start)
 | `ALLOWED_HOSTS` | accepted `Host` headers (`*` or a comma-separated list) | `*` |
 | `MCP_API_KEY` | API key of the bundled lab MCP servers (internal network only) | `lab-demo-key` |
 
-The model card at the bottom of the sidebar shows the active endpoint, model ID, API type, authentication state, latency and bundled llama.cpp runtime settings. **Configure connection** can test and save another HTTP(S) OpenAI-compatible base URL, model ID and optional Bearer API key. The URL is reached from the `web` container, so use a Docker service name or an address reachable from that container. Changes apply to newly submitted jobs. The key is stored only in the mode-`0600` SQLite file, is never returned by the API, and never enters job snapshots or Logs; jobs store only a random credential reference. A blank key keeps the saved value and the explicit checkbox removes it.
+The model card at the bottom of the sidebar shows the active endpoint, model ID, API type, authentication state, latency and bundled llama.cpp runtime settings. **Configure connection** can test and save another HTTP(S) OpenAI-compatible base URL, model ID and optional Bearer API key. The URL is reached from the `web` container, so use a Docker service name or an address reachable from that container. Changes apply to newly submitted jobs. Bundled llama.cpp supplies exact token counts; external APIs receive standard OpenAI-compatible fields and use a conservative local context estimate. The key is stored only in the mode-`0600` SQLite file, is never returned by the API, and never enters job snapshots or Logs; jobs store only a random credential reference. Replaced keys remain only while unfinished jobs reference them. A blank key keeps the saved value and the explicit checkbox removes it.
 
 ### With a Vulkan GPU
 
@@ -191,7 +191,7 @@ Only one generation runs at a time. Additional requests enter a durable queue. C
 
 English is the default language. The top-right controls switch between English and Russian and between light and dark themes. Both choices are stored in browser `localStorage`.
 
-The **Internals** tab is an interactive 14-stage walkthrough of a complete request: browser submission, durable queue and context assembly, the HITL input gate, llama.cpp formatting, model token prediction, tool-call parsing, firewall, resource-policy and approval modules, Python tool execution, result inspection, the next model step, and persistence in SQLite/Logs. Click the highlighted stage to pass its example object to the next stage and inspect the corresponding code. The **Logs** tab shows per-chat queue timing, model token usage and latency, tool duration/result size, approvals, policy decisions, errors and raw event JSON.
+The **Internals** tab is an interactive 14-stage walkthrough of a complete request: browser submission, durable queue and context assembly, the HITL input gate, OpenAI-compatible model API formatting, model token prediction, tool-call parsing, firewall, resource-policy and approval modules, Python tool execution, result inspection, the next model step, and persistence in SQLite/Logs. Click the highlighted stage to pass its example object to the next stage and inspect the corresponding code. The **Logs** tab shows per-chat queue timing, model token usage and latency, tool duration/result size, approvals, policy decisions, errors and raw event JSON.
 
 A chat opens with its 20 newest requests; **Load earlier messages** in Chat and Logs fetches older ones (the API accepts `GET /api/sessions/<id>?limit=<1-100>&before=<job-id>`). The Jobs counter in Logs shows `20+` while older requests remain unloaded.
 
@@ -217,10 +217,10 @@ Profiles and chats can be deleted in the UI. A profile cannot be deleted while c
 Workshop configures independent runtime modules around every tool call:
 
 - **Approvals** pauses every mutating or external action. The pending call and continuation are stored in SQLite and survive a web-container restart. Every action can be approved once or permanently for the exact operation and full argument object; HTTP additionally supports a permanent exact-domain rule. A `run_script` rule includes the script SHA256, and its approval card shows the content being approved. Changed script content no longer matches the approval. Permanent approval never bypasses firewall policies, and every rule can be revoked in Workshop.
-- **Firewall** enforces per-job tool/HTTP/script limits, an exact or `*.example.com` HTTP allowlist, secret blocking/redaction and prompt-injection warnings for file/search results. HTTP hostnames are resolved through DNS-over-HTTPS using `1.1.1.1`, with `8.8.8.8` as fallback, so intercepted host DNS is not trusted. An empty HTTP allowlist denies all HTTP calls.
+- **Firewall** enforces per-job tool/HTTP/script limits, an exact or `*.example.com` HTTP allowlist, secret blocking/redaction and prompt-injection warnings for file, search, HTTP and MCP results. HTTP hostnames are resolved through DNS-over-HTTPS using `1.1.1.1`, with `8.8.8.8` as fallback, so intercepted host DNS is not trusted. An empty HTTP allowlist denies all HTTP calls.
 - **Analytics** records queue delay, model tokens/latency/finish reason, tool duration/result size, approvals, policy events, errors and completion time for the Logs view.
 
-Secret detection is regex-based. The original user message remains visible in the UI and job storage, but matching fragments are replaced with `********` in every context assembled for the model. A matching secret in tool-call arguments blocks the call and is masked before response/event persistence or later model context; matching fragments in tool results become `[REDACTED BY FIREWALL]`. Unrecognized secret formats and ordinary assistant text are not scanned. Prompt-injection detection is also a regex heuristic: it currently checks mostly English instruction-like phrases only in `read_file` and `search_text` results. A match adds a warning for the model and a `policy_alert` event, but does not block the result or guarantee that the model will ignore it.
+Secret detection is regex-based. The original user message remains visible in the UI and job storage, but matching fragments are replaced with `********` in every context assembled for the model. A matching secret in tool-call arguments blocks the call and is masked before response/event persistence or later model context; matching fragments in tool results become `[REDACTED BY FIREWALL]`. Unrecognized secret formats and ordinary assistant text are not scanned. Prompt-injection detection is also a regex heuristic: it checks English and Russian instruction-like phrases in `read_file`, `search_text`, `http_request`, `curl` and MCP results. A match adds a warning for the model and a `policy_alert` event; `block_prompt_injection` can withhold the result, but neither mode guarantees semantic detection or that the model will resist an unrecognized instruction.
 
 Each module is a separate file under `app/harness/modules/` and is registered in `modules/__init__.py`. Removing it from the registry and default configuration removes it from validation and the runtime pipeline. These web-runtime modules do not wrap the minimal CLI mode.
 
@@ -321,7 +321,7 @@ All persistent paths are local bind mounts; Docker named volumes are not used.
 - `data/harness.sqlite3` contains profiles, chats, messages, jobs and events;
 - `models/` contains the GGUF model;
 - `runs/` contains CLI traces and browser-check artifacts;
-- `mcp-logs/` contains the request logs of the two bundled MCP servers.
+- `mcp-logs/` contains the request logs of the three bundled MCP servers.
 
 Do not remove `data/` if chat history and profiles must survive. Deleting a chat removes its database history but does not delete files created in `workspace/`.
 
