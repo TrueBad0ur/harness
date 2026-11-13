@@ -3,6 +3,8 @@ import json
 import re
 import urllib.parse
 
+from .base import RuntimeModule
+
 
 def http_domain(url):
     parsed = urllib.parse.urlsplit(url)
@@ -12,11 +14,8 @@ def http_domain(url):
     return host
 
 
-class ApprovalModule:
+class ApprovalModule(RuntimeModule):
     name = 'approvals'
-
-    def __init__(self, store, job, config):
-        self.store, self.job, self.config = store, job, config
 
     @staticmethod
     def validate(value):
@@ -126,6 +125,3 @@ class ApprovalModule:
                     and rule.get('fingerprint') and rule['fingerprint'] != current['fingerprint']:
                 return rule['fingerprint']['sha256']
         return None
-
-    def after_tool(self, context, result):
-        return result

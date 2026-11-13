@@ -235,6 +235,9 @@ class LocalizationAssetsTest(unittest.TestCase):
         self.assertIn('function renderApprovalRules()', script)
         self.assertIn('data-remove-approval-domain', script)
         self.assertIn("api('profiles/' + encodeURIComponent(draftId)", script)
+        self.assertIn("replace('{name}', () => draft.name)", script)
+        self.assertEqual(script.count('function clearSelectedSession()'), 1)
+        self.assertEqual(script.count('clearSelectedSession();'), 2)
 
 
 class StoreTest(unittest.TestCase):

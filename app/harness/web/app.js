@@ -480,7 +480,7 @@ function renderSidebar() {
 async function refresh() {
   state = await api('state');
   if (session && !state.sessions.some(s => s.id === session.id)) {
-    ++selection; closeStream(); session = null; jobs = []; hasMore = false;
+    clearSelectedSession();
     localStorage.removeItem('harness-session');
     if (location.pathname.startsWith('/chat/')) navigate('/chat', true);
     if (location.pathname.startsWith('/logs/')) navigate('/logs', true);
@@ -492,6 +492,9 @@ function navigate(path, replace = false) {
   if (location.pathname === path) return;
   if (replace) history.replaceState({}, '', path);
   else history.pushState({}, '', path);
+}
+function clearSelectedSession() {
+  ++selection; closeStream(); session = null; jobs = []; hasMore = false;
 }
 function setTab(tab, updateUrl = true) {
   const target = tab === true ? 'editor' : tab === false ? 'chat' : tab;
@@ -982,7 +985,7 @@ $('#sessions').onclick = async event => {
     try {
       await api('sessions/' + id, undefined, 'DELETE');
       if (session?.id === id) {
-        ++selection; closeStream(); session = null; jobs = []; hasMore = false;
+        clearSelectedSession();
         localStorage.removeItem('harness-session');
         navigate('/chat', true);
       }
@@ -1100,7 +1103,7 @@ $('#save-profile').onclick = async () => {
   finally { $('#save-profile').disabled = false; }
 };
 $('#delete-profile').onclick = async () => {
-  if (!draftId || !confirm(t('deleteProfileConfirm').replace('{name}', draft.name))) return;
+  if (!draftId || !confirm(t('deleteProfileConfirm').replace('{name}', () => draft.name))) return;
   try {
     await api('profiles/' + encodeURIComponent(draftId), undefined, 'DELETE');
     await refresh(); editProfile(state.profiles[0].id);

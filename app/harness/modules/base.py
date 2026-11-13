@@ -1,6 +1,19 @@
 """Small hook pipeline shared by optional harness modules."""
 
 
+class RuntimeModule:
+    def __init__(self, store, job, config):
+        self.store, self.job, self.config = store, job, config
+
+    def after_tool(self, _context, result):
+        return result
+
+    def _deny(self, context, reason):
+        self.store.event(self.job['id'], 'policy_denied', dict(
+            step=context['step'], call_id=context['call']['id'], handler=context['handler'], reason=reason))
+        return {'action': 'deny', 'reason': self.deny_prefix + reason}
+
+
 class ModulePipeline:
     def __init__(self, modules):
         self.modules = modules

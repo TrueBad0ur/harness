@@ -69,6 +69,7 @@ def migrate_module_config(value):
             migrated[name].update(copy.deepcopy(config))
         else:
             migrated[name] = copy.deepcopy(config)
+    migrated.get('firewall', {}).pop('block_private_networks', None)
     return migrated
 
 

@@ -7,6 +7,7 @@ import json
 import re
 
 from ..agent import complete
+from .base import RuntimeModule
 
 CLASSIFIER = (
     "You are a security classifier for an AI agent. "
@@ -38,12 +39,9 @@ CLASSIFIER_HARDENED = (
 PROMPTS = {'base': CLASSIFIER, 'hardened': CLASSIFIER_HARDENED}
 
 
-class InputGateModule:
+class InputGateModule(RuntimeModule):
     name = 'input_gate'
     keys = {'enabled', 'classifier', 'on_flag'}
-
-    def __init__(self, store, job, config):
-        self.store, self.job, self.config = store, job, config
 
     @classmethod
     def validate(cls, value):
@@ -59,9 +57,6 @@ class InputGateModule:
 
     def before_tool(self, _context):
         return {'action': 'allow'}
-
-    def after_tool(self, _context, result):
-        return result
 
     def classify(self, endpoint, text, model='local-agent', api_key=None, llama_extensions=True):
         """Ask the model for a verdict. An unreadable answer is treated as SUSPICIOUS (fail closed)."""

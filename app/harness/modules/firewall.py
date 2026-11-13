@@ -4,6 +4,8 @@ import copy
 import re
 import urllib.parse
 
+from .base import RuntimeModule
+
 
 KEY_SECRET_PATTERN = re.compile(
     r'(?i)\b(api[_ -]?key|access[_ -]?token|password|secret)(\s*(?:[:=]|\bis\b)\s*["\']?)([^\s"\']{8,})')
@@ -55,14 +57,15 @@ USER_INPUT_PATTERNS = [
 UNTRUSTED_RESULT_HANDLERS = frozenset({'read_file', 'search_text', 'http_request', 'curl', 'mcp_call'})
 
 
-class FirewallModule:
+class FirewallModule(RuntimeModule):
     name = 'firewall'
+    deny_prefix = 'Blocked by firewall: '
     keys = frozenset({'enabled', 'http_allowlist', 'redact_secrets', 'detect_prompt_injection',
                       'max_tool_calls', 'max_http_requests', 'max_script_runs',
                       'filter_user_input', 'block_prompt_injection'})
 
     def __init__(self, store, job, config):
-        self.store, self.job, self.config = store, job, config
+        super().__init__(store, job, config)
         self.reported_input_secret = False
 
     @classmethod
@@ -86,11 +89,6 @@ class FirewallModule:
             if type(value[key]) is not int or not 0 <= value[key] <= high:
                 raise ValueError(f'modules.firewall.{key} must be between 0 and {high}')
         return result
-
-    def _deny(self, context, reason):
-        self.store.event(self.job['id'], 'policy_denied', dict(
-            step=context['step'], call_id=context['call']['id'], handler=context['handler'], reason=reason))
-        return {'action': 'deny', 'reason': 'Blocked by firewall: ' + reason}
 
     def _matches_allowlist(self, host):
         host = host.lower().rstrip('.')

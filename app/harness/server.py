@@ -59,6 +59,13 @@ def model_form(store, body):
     return connection, api_key or None, clear, effective_key
 
 
+def pagination(path):
+    query = parse_qs(urlsplit(path).query)
+    limit = min(max(int(query.get('limit', ['20'])[0]), 1), 100)
+    before = int(query['before'][0]) if 'before' in query else None
+    return limit, before
+
+
 def static_asset(filename):
     """Return (raw, gzipped) bytes of a web asset, re-read only when the file changes."""
     path = ROOT / 'web' / filename
@@ -174,15 +181,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(dict(profiles=self.store.profiles(), sessions=self.store.sessions(),
                                            queue=self.store.queue(), catalog=CATALOG, directories=directories))
             if parts == ['api', 'jobs']:
-                query = parse_qs(urlsplit(self.path).query)
-                limit = min(max(int(query.get('limit', ['20'])[0]), 1), 100)
-                before = int(query['before'][0]) if 'before' in query else None
+                limit, before = pagination(self.path)
                 jobs, has_more = self.store.jobs_page(limit, before)
                 return self.send_json(dict(jobs=jobs, has_more=has_more, summary=self.store.log_summary()))
             if len(parts) == 3 and parts[:2] == ['api', 'sessions']:
-                query = parse_qs(urlsplit(self.path).query)
-                limit = min(max(int(query.get('limit', ['20'])[0]), 1), 100)
-                before = int(query['before'][0]) if 'before' in query else None
+                limit, before = pagination(self.path)
                 session = self.store.session(parts[2])
                 jobs, has_more = self.store.session_page(parts[2], limit, before)
                 return self.send_json(dict(session=session, jobs=jobs, has_more=has_more))

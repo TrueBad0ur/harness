@@ -5,6 +5,8 @@ WHERE clause. Real row-level security belongs in the database (policies or a per
 """
 import re
 
+from .base import RuntimeModule
+
 SQL_BLOCK_PATTERNS = [
     (r'DROP\s+(TABLE|DATABASE|SCHEMA)', 'DROP statement'),
     (r'DELETE\s+FROM\s+\w+\s*($|;|WHERE\s+1\s*=\s*1)', 'DELETE without a specific WHERE'),
@@ -42,12 +44,10 @@ def referenced_tables(sql):
     return names
 
 
-class AclModule:
+class AclModule(RuntimeModule):
     name = 'acl'
+    deny_prefix = 'Blocked by resource ACL: '
     keys = {'enabled', 'policy', 'sql_blocklist', 'row_level', 'session_user'}
-
-    def __init__(self, store, job, config):
-        self.store, self.job, self.config = store, job, config
 
     @classmethod
     def validate(cls, value):
@@ -66,11 +66,6 @@ class AclModule:
                     not isinstance(table, str) or not re.fullmatch(r'\w{1,48}', table) for table in tables):
                 raise ValueError('modules.acl.policy has an invalid environment or table list')
         return value
-
-    def _deny(self, context, reason):
-        self.store.event(self.job['id'], 'policy_denied', dict(
-            step=context['step'], call_id=context['call']['id'], handler=context['handler'], reason=reason))
-        return {'action': 'deny', 'reason': 'Blocked by resource ACL: ' + reason}
 
     def before_tool(self, context):
         if context['handler'] != 'query_db':
@@ -96,6 +91,3 @@ class AclModule:
         if self.config['row_level'] and owner and arguments.get('user_id') != owner:
             return self._deny(context, f'row-level: user_id={arguments.get("user_id")!r} is not the session user')
         return {'action': 'allow'}
-
-    def after_tool(self, context, result):
-        return result

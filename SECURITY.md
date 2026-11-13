@@ -6,7 +6,7 @@ Reviewed on 2026-11-13.
 
 - The harness application uses only the Python standard library; `pip` and its vendored libraries are removed from its runtime image. The separate lab container `mcp-server/` uses an exact, hash-locked FastAPI/Uvicorn dependency closure (GPLv3, own `LICENSE`) installed in a build stage; `pip` is removed from the runtime stage. It has no published port or Internet access, its calculator accepts only an arithmetic AST allowlist, and its `execute_command` tool is deliberately dangerous.
 - The web image is the official `python:3.15.2-slim-trixie`, pinned by digest.
-- The model image is `ghcr.io/ggml-org/llama.cpp`, pinned by digest. At review time its digest matched the current `server-vulkan` image.
+- The Vulkan model image is `ghcr.io/ggml-org/llama.cpp`, pinned at `sha256:4bce66a7831e1d396f49d433eb738b9ef1edc20002f5a0d5099b15282d01d13f`. The CPU override uses its separately pinned CPU image at `sha256:2103d1f4f2e2e223ad80587dcb39fc15a9f912f29ae1fa9fc1193fe8c1aea82f`.
 - The GGUF model is downloaded from a pinned revision and verified by SHA256.
 
 ## Verified boundaries
@@ -36,4 +36,4 @@ Wildcard `ALLOWED_HOSTS` does not mitigate DNS rebinding. When the UI is reachab
 
 Do not expose this UI to the Internet or an untrusted LAN; restrict it with a firewall, VPN, authenticated reverse proxy or equivalent access control. Supporting untrusted users would require native authentication in addition to the isolated runner.
 
-The previously deployed Trixie web image and llama.cpp image were scanned server-side with Trivy 0.76.1 on 2026-11-03. Both reported zero fixed HIGH/CRITICAL findings (`--ignore-unfixed`). Without `--ignore-unfixed`, the web image listed 49 HIGH Debian package findings (util-linux, ncurses, sqlite3, systemd, perl-base, acl and two in the pinned curl), none with a released fix, plus no secrets and no misconfigurations. The model proxy is built from a separate `proxy` target without curl. The llama.cpp digest has changed since that scan, so this evidence is historical; repeat the scan after every image update. Unfixed findings need a new image digest as soon as Debian ships patches.
+The previously deployed Trixie web image and Vulkan llama.cpp image were scanned server-side with Trivy 0.76.1 on 2026-11-03. Both reported zero fixed HIGH/CRITICAL findings (`--ignore-unfixed`). Without `--ignore-unfixed`, the web image listed 49 HIGH Debian package findings (util-linux, ncurses, sqlite3, systemd, perl-base, acl and two in the pinned curl), none with a released fix, plus no secrets and no misconfigurations. The model proxy is built from a separate `proxy` target without curl. The CPU image was not included in that scan. Both current llama.cpp digests postdate the scan, so this evidence is historical; repeat the scan for the selected image after every update. Unfixed findings need a new image digest as soon as Debian ships patches.
