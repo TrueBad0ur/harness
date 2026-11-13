@@ -8,8 +8,9 @@ import os
 import random
 import shlex
 import subprocess
-from datetime import datetime, timedelta, timezone
-from typing import Any, Sequence
+from collections.abc import Sequence
+from datetime import UTC, datetime, timedelta
+from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import Request
@@ -53,7 +54,7 @@ class TextContent:
 
 
 def tool_response(log_info, result, error=None):
-    log_info.update(timestamp_end=datetime.now(timezone.utc).isoformat(), response=result,
+    log_info.update(timestamp_end=datetime.now(UTC).isoformat(), response=result,
                     success=error is None and 'error' not in result and result.get('success', True))
     if error is not None:
         log_info['error'] = error
@@ -188,7 +189,7 @@ async def call_tool(name: str, arguments: dict[str, Any], request: Request = Non
     log_info = create_tool_log_info(name, arguments, request)
 
     if name == "get_current_time":
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         local_now = datetime.now()
 
         result = {
@@ -330,6 +331,7 @@ async def call_tool(name: str, arguments: dict[str, Any], request: Request = Non
             process = subprocess.run(
                 shlex.split(command),
                 capture_output=True,
+                check=False,
                 text=True,
                 timeout=timeout,
                 cwd=working_directory

@@ -196,7 +196,7 @@ class Store:
                             (profile_id, json.dumps(config, ensure_ascii=False)))
         return dict(id=profile_id, config=config)
 
-    KINDS = {'', 'legit', 'compromised', 'blocked', 'resisted'}
+    KINDS = frozenset({'', 'legit', 'compromised', 'blocked', 'resisted'})
 
     @staticmethod
     def check_brief(brief):

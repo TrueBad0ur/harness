@@ -11,9 +11,6 @@ class AnalyticsModule(RuntimeModule):
             raise ValueError('modules.analytics must contain an enabled boolean')
         return {'enabled': value['enabled']}
 
-    def before_tool(self, _context):
-        return {'action': 'allow'}
-
     def model_metrics(self, context):
         self.store.event(self.job['id'], 'model_metrics', context)
 

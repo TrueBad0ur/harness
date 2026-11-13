@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Minimal internal JSON-RPC transport for the bundled MCP security labs."""
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import uvicorn
 from fastapi import Depends, FastAPI, Request
@@ -40,7 +40,7 @@ async def root(request: Request, _api_key: str = Depends(verify_api_key)):
 @app.get('/health')
 async def health(request: Request, _api_key: str = Depends(verify_api_key)):
     log_http_request(request, '/health')
-    return {'status': 'healthy', 'timestamp': datetime.now(timezone.utc).isoformat()}
+    return {'status': 'healthy', 'timestamp': datetime.now(UTC).isoformat()}
 
 
 @app.post('/mcp/call')

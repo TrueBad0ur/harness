@@ -7,7 +7,7 @@ import json
 import os
 import sys
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import Request
@@ -30,7 +30,7 @@ def log_request(request_info: dict):
         request_id = str(uuid.uuid4())
 
         # Format timestamp
-        timestamp = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+        timestamp = datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S UTC")
 
         # Build log entry
         log_entry = f"""
@@ -57,7 +57,7 @@ END OF ENTRY
         print(f"Logging error: {e}", file=sys.stderr)
 
 
-def log_http_request(request: Request, endpoint: str, additional_info: dict = None):
+def log_http_request(request: Request, endpoint: str, additional_info: dict | None = None):
     """Log HTTP request information."""
     try:
         request_info = {
@@ -81,7 +81,7 @@ def log_http_request(request: Request, endpoint: str, additional_info: dict = No
                 "server_version": SERVER_VERSION,
                 "request_id": str(uuid.uuid4()),
             },
-            "timestamp": datetime.now(timezone.utc).isoformat()
+            "timestamp": datetime.now(UTC).isoformat()
         }
 
         if additional_info:
@@ -113,5 +113,5 @@ def create_tool_log_info(name: str, arguments: dict[str, Any], request: Request 
             "server_version": SERVER_VERSION,
             "request_id": str(uuid.uuid4()),
         },
-        "timestamp_start": datetime.now(timezone.utc).isoformat(),
+        "timestamp_start": datetime.now(UTC).isoformat(),
     }

@@ -47,7 +47,7 @@ def referenced_tables(sql):
 class AclModule(RuntimeModule):
     name = 'acl'
     deny_prefix = 'Blocked by resource ACL: '
-    keys = {'enabled', 'policy', 'sql_blocklist', 'row_level', 'session_user'}
+    keys = frozenset({'enabled', 'policy', 'sql_blocklist', 'row_level', 'session_user'})
 
     @classmethod
     def validate(cls, value):

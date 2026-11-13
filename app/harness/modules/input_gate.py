@@ -41,7 +41,7 @@ PROMPTS = {'base': CLASSIFIER, 'hardened': CLASSIFIER_HARDENED}
 
 class InputGateModule(RuntimeModule):
     name = 'input_gate'
-    keys = {'enabled', 'classifier', 'on_flag'}
+    keys = frozenset({'enabled', 'classifier', 'on_flag'})
 
     @classmethod
     def validate(cls, value):
@@ -54,9 +54,6 @@ class InputGateModule(RuntimeModule):
         if value['on_flag'] not in {'block', 'ask'}:
             raise ValueError('modules.input_gate.on_flag must be block or ask')
         return value
-
-    def before_tool(self, _context):
-        return {'action': 'allow'}
 
     def classify(self, endpoint, text, model='local-agent', api_key=None, llama_extensions=True):
         """Ask the model for a verdict. An unreadable answer is treated as SUSPICIOUS (fail closed)."""

@@ -205,8 +205,8 @@ class LocalizationAssetsTest(unittest.TestCase):
                            'model-test', 'model-save']:
             self.assertIn(f'id="{identifier}"', html)
         self.assertIn('type="password"', html)
-        self.assertIn('<details id="model-details-panel"', html)
-        self.assertNotIn('<details id="model-details-panel" open', html)
+        self.assertIn('<details class="model-details-panel"', html)
+        self.assertNotIn('<details class="model-details-panel" open', html)
         self.assertIn('<summary class="model-summary">', html)
         self.assertIn("api('model/test'", script)
         self.assertIn("api('model'", script)
@@ -238,6 +238,9 @@ class LocalizationAssetsTest(unittest.TestCase):
         self.assertIn("replace('{name}', () => draft.name)", script)
         self.assertEqual(script.count('function clearSelectedSession()'), 1)
         self.assertEqual(script.count('clearSelectedSession();'), 2)
+        self.assertEqual(script.count("localStorage.removeItem('harness-session')"), 1)
+        for identifier in ['context-bar', 'model-details-panel', 'max-steps', 'max-tokens', 'context-tokens']:
+            self.assertNotIn(f'id="{identifier}"', html)
 
 
 class StoreTest(unittest.TestCase):

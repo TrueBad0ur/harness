@@ -45,7 +45,7 @@ def calculate_expression(expression):
             value = _FUNCTIONS[node.func.id](*(evaluate(item) for item in node.args))
         else:
             raise ValueError('Only numbers, arithmetic operators and approved math functions are allowed')
-        if type(value) not in (int, float) or abs(value) > 1e100 or isinstance(value, float) and not math.isfinite(value):
+        if type(value) not in (int, float) or abs(value) > 1e100 or (isinstance(value, float) and not math.isfinite(value)):
             raise ValueError('Result is outside the supported numeric range')
         return value
 
