@@ -8,7 +8,7 @@ from .base import RuntimeModule
 class McpModule(RuntimeModule):
     name = 'mcp'
     deny_prefix = 'Blocked by MCP policy: '
-    keys = {'enabled', 'server', 'allowed_tools', 'filter_tools_list', 'enforce_on_call'}
+    keys = frozenset({'enabled', 'server', 'allowed_tools', 'filter_tools_list', 'enforce_on_call'})
 
     def __init__(self, store, job, config):
         super().__init__(store, job, config)

@@ -7,7 +7,7 @@ from .base import RuntimeModule
 class WhitelistModule(RuntimeModule):
     name = 'whitelist'
     deny_prefix = 'Blocked by tool whitelist: '
-    keys = {'enabled', 'task', 'tasks'}
+    keys = frozenset({'enabled', 'task', 'tasks'})
 
     @classmethod
     def validate(cls, value):

@@ -5,12 +5,12 @@
 Reads the saved chats only; nothing is sent to the model. Exit code 1 if any chat does not match.
 """
 import argparse
-import re
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import seed_labs as labs  # noqa: E402
+import seed_labs as labs
+from lab_titles import lab_number
 
 
 def main():
@@ -20,9 +20,9 @@ def main():
     api = labs.Api(args.url)
     sessions = {}
     for session in api.call('GET', '/api/state')['sessions']:
-        match = re.match(r'(\d+\.\d+) · ', session['title'])
-        if match:
-            sessions[match[1]] = session
+        number = lab_number(session['title'])
+        if number:
+            sessions[number] = session
     failed = 0
     for chat in labs.CHATS:
         number = f'{chat.lab}.{chat.number}'

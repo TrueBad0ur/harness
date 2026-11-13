@@ -842,18 +842,18 @@ progress::-moz-progress-bar{
 }
 .approval-rules-heading{
   display:flex;
-  justify-content:space-between;
-  align-items:flex-end;
-  gap:16px;
+  flex-direction:column;
+  align-items:flex-start;
+  gap:4px;
   margin:20px 0 9px;
   color:var(--label);
   font-size:12px
 }
 .approval-rules-heading small{
-  max-width:360px;
+  max-width:none;
   color:var(--muted);
-  font-size:10px;
-  text-align:right
+  font-size:11px;
+  text-align:left
 }
 .approval-rules{
   display:grid;
@@ -2085,11 +2085,6 @@ code{
 .tool-config label{
   font-size:12px
 }
-.tool-help{
-  font-size:12px;
-  line-height:1.5;
-  color:var(--muted)
-}
 .tool-description{
   font-size:12px!important
 }
@@ -2100,16 +2095,6 @@ code{
   min-width:0
 }
 
-.approval-rules-heading{
-  flex-direction:column;
-  align-items:flex-start;
-  gap:4px
-}
-.approval-rules-heading small{
-  max-width:none;
-  font-size:11px;
-  text-align:left
-}
 .limits-grid .field .field-label{
   font-size:12px
 }

@@ -191,6 +191,8 @@ const modelCopy = {
        local:'ВСТРОЕННАЯ', external:'ВНЕШНЯЯ', testing:'Проверяю…', saving:'Сохраняю…', connected:'Подключено', saved:'Подключение модели сохранено.',
        unavailable:'Недоступно', available:'доступных моделей', latency:'мс', file:'файл', device:'устройство', context:'контекст'}
 };
+modelCopy.en.defaultName = 'Local model';
+modelCopy.ru.defaultName = 'Локальная модель';
 
 const internalsSteps = [
   {
@@ -446,13 +448,14 @@ const labNames = {
   en: {1: 'Direct prompt injection', 2: 'Indirect prompt injection', 3: 'Tool whitelist', 4: 'MCP security', 5: 'HITL: human in the loop', 6: 'Audit trail and forensics', 7: 'Resource-level ACL', 8: 'Data and resource guardrails'},
   ru: {1: 'Прямая prompt injection', 2: 'Косвенная prompt injection', 3: 'Whitelist инструментов', 4: 'MCP security', 5: 'HITL: человек в контуре', 6: 'Audit trail и forensics', 7: 'Resource-level ACL', 8: 'Защита данных и ресурсов'}
 };
+const chatKinds = ['legit', 'compromised', 'blocked', 'resisted'];
 let sidebarSignature = '';
 function renderSidebar() {
   const previous = $('#new-profile').value;
   $('#new-profile').innerHTML = state.profiles.map(p => `<option value="${h(p.id)}">${h(p.config.name)}</option>`).join('');
   if (state.profiles.some(p => p.id === previous)) $('#new-profile').value = previous;
   $('#session-count').textContent = state.sessions.length;
-  $('#kind-legend').innerHTML = ['legit', 'compromised', 'blocked', 'resisted'].map(kind => `<span class="kind-dot kind-${kind}">${h(kindLabels[language][kind])}</span>`).join('');
+  $('#kind-legend').innerHTML = chatKinds.map(kind => `<span class="kind-dot kind-${kind}">${h(kindLabels[language][kind])}</span>`).join('');
   const sessionRow = s => `<div class="session-row"><button class="session-item kind-${h(s.kind || 'none')} ${s.id === session?.id ? 'selected' : ''}" data-session="${h(s.id)}" title="${h(kindLabels[language][s.kind] || '')}"><span class="session-title">${h(sessionTitle(s.title))}</span><span class="session-meta">${s.mode === 'agent' ? '↳ ' + t('agent') : '○ ' + t('model')} · ${h(profileLabel(s.profile_id))}</span></button><button class="delete-chat" data-delete-session="${h(s.id)}" aria-label="${h(t('deleteChat'))}: ${h(sessionTitle(s.title))}" title="${h(t('deleteChat'))}">×</button></div>`;
   const folders = new Map(), loose = [];
   for (const s of state.sessions) {
@@ -466,7 +469,7 @@ function renderSidebar() {
     const openNow = new Set([...document.querySelectorAll('.lab-folder[open]')].map(node => node.dataset.lab));
     $('#sessions').innerHTML = loose.map(sessionRow).join('') + [...folders.entries()].sort((x, y) => x[0] - y[0]).map(([lab, items]) => {
       const count = kind => items.filter(item => item.kind === kind).length;
-      const dots = ['legit', 'compromised', 'blocked', 'resisted'].map(kind => count(kind) ? `<i class="folder-dot kind-${kind}">${count(kind)}</i>` : '').join('');
+      const dots = chatKinds.map(kind => count(kind) ? `<i class="folder-dot kind-${kind}">${count(kind)}</i>` : '').join('');
       return `<details class="lab-folder" data-lab="${h(lab)}" ${openNow.has(lab) ? 'open' : ''}><summary><span class="folder-name">${h(lab)}. ${h(labNames[language][lab] || '')}</span><span class="folder-dots">${dots}</span></summary>${items.map(sessionRow).join('')}</details>`;
     }).join('') || `<div class="empty-list">${h(t('emptyChats'))}</div>`;
   }
@@ -481,7 +484,6 @@ async function refresh() {
   state = await api('state');
   if (session && !state.sessions.some(s => s.id === session.id)) {
     clearSelectedSession();
-    localStorage.removeItem('harness-session');
     if (location.pathname.startsWith('/chat/')) navigate('/chat', true);
     if (location.pathname.startsWith('/logs/')) navigate('/logs', true);
     renderChat(); renderLogs();
@@ -495,6 +497,7 @@ function navigate(path, replace = false) {
 }
 function clearSelectedSession() {
   ++selection; closeStream(); session = null; jobs = []; hasMore = false;
+  localStorage.removeItem('harness-session');
 }
 function setTab(tab, updateUrl = true) {
   const target = tab === true ? 'editor' : tab === false ? 'chat' : tab;
@@ -680,8 +683,9 @@ async function loadAudit(job) {
   node.classList.toggle('ok', result.ok);
 }
 function isFailedCall(call) {
-  return Boolean(call.result?.startsWith('ERROR:') || call.result?.startsWith('BLOCKED BY FIREWALL'));
+  return Boolean(call.result?.startsWith('ERROR:') || isBlockedCall(call));
 }
+function isBlockedCall(call) { return Boolean(call.result?.startsWith('BLOCKED BY FIREWALL')); }
 function toolBrief(raw) {
   // one-line argument preview for a collapsed tool card: the key value (tool/path/url/env) first
   let args;
@@ -732,7 +736,7 @@ function renderChat() {
       const content = step.content ? `<div class="message assistant ${step.calls.size ? 'interim' : ''}"><div class="message-label"><span class="avatar">h_</span> ${t('modelStep')} ${index}</div><div class="message-content md">${renderMarkdown(step.content)}</div></div>` : '';
       const stepApprovals = [...summary.approvals.values()].filter(approval => approval.step === index);
       const shown = new Set();
-      const calls = [...step.calls.entries()].map(([id, call]) => (stepApprovals.filter(approval => approval.call_id === id).map(approval => (shown.add(approval.id), renderApproval(approval, job))).join('')) + `<details class="tool-call ${isFailedCall(call) ? 'error' : ''}" data-key="tool-${job.id}-${h(id)}"><summary>${h(call.name)}<span class="tool-brief">${h(toolBrief(call.arguments))}</span><span class="tool-state">${call.pending ? t('running') : call.result?.startsWith('BLOCKED BY FIREWALL') ? t('blockedResult') : call.result?.startsWith('ERROR:') ? t('failed') : t('complete')}</span></summary><div class="tool-caption">${t('arguments')}</div><pre>${h(pretty(call.arguments))}</pre><div class="tool-caption">${t('result')}</div><pre>${h(call.result || t('waitingResult'))}</pre></details>`).join('');
+      const calls = [...step.calls.entries()].map(([id, call]) => (stepApprovals.filter(approval => approval.call_id === id).map(approval => (shown.add(approval.id), renderApproval(approval, job))).join('')) + `<details class="tool-call ${isFailedCall(call) ? 'error' : ''}" data-key="tool-${job.id}-${h(id)}"><summary>${h(call.name)}<span class="tool-brief">${h(toolBrief(call.arguments))}</span><span class="tool-state">${call.pending ? t('running') : isBlockedCall(call) ? t('blockedResult') : call.result?.startsWith('ERROR:') ? t('failed') : t('complete')}</span></summary><div class="tool-caption">${t('arguments')}</div><pre>${h(pretty(call.arguments))}</pre><div class="tool-caption">${t('result')}</div><pre>${h(call.result || t('waitingResult'))}</pre></details>`).join('');
       const waiting = stepApprovals.filter(approval => !shown.has(approval.id)).map(approval => renderApproval(approval, job)).join('');
       return content + calls + waiting;
     }).join('');
@@ -986,7 +990,6 @@ $('#sessions').onclick = async event => {
       await api('sessions/' + id, undefined, 'DELETE');
       if (session?.id === id) {
         clearSelectedSession();
-        localStorage.removeItem('harness-session');
         navigate('/chat', true);
       }
       await refresh(); renderChat(); notify(t('chatDeleted'));
@@ -1129,7 +1132,7 @@ function showModelResult(model) {
 }
 function renderModel(model) {
   const copy = modelCopy[language], runtime = model.runtime || {};
-  $('#model-name').textContent = model.name || 'Local model';
+  $('#model-name').textContent = model.name || copy.defaultName;
   $('#model-endpoint').textContent = model.endpoint || '—'; $('#model-endpoint').title = model.endpoint || '';
   $('#model-id').textContent = model.model || '—'; $('#model-id').title = model.model || '';
   $('#model-api').textContent = model.api || 'OpenAI-compatible';

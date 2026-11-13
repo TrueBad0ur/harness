@@ -1,4 +1,7 @@
 name: harness
+x-mcp-environment: &mcp-environment
+  MCP_API_KEY: ${MCP_API_KEY:-lab-demo-key}
+
 services:
   web:
     image: harness-web
@@ -9,6 +12,7 @@ services:
     ports:
       - "${WEB_BIND_ADDRESS:-127.0.0.1}:${WEB_PORT:-18081}:18081"
     environment:
+      <<: *mcp-environment
       MODEL_ENDPOINT: http://model:8080/v1
       MODEL_NAME: ${MODEL_NAME:-Qwen3.5 9B}
       MODEL_ID: ${MODEL_ID:-local-agent}
@@ -19,7 +23,6 @@ services:
       DATA_DIR: /data
       ALLOWED_HOSTS: ${ALLOWED_HOSTS:-*}
       MCP_SERVERS: '{"honest": "http://mcp-honest-proxy:8080", "evil": "http://mcp-evil-proxy:8080", "evil-response": "http://mcp-evil-response-proxy:8080"}'
-      MCP_API_KEY: ${MCP_API_KEY:-lab-demo-key}
     dns:
       - 1.1.1.1
       - 8.8.8.8
@@ -180,8 +183,7 @@ services:
     image: harness-mcp
     build:
       context: ./mcp-server/app
-    environment:
-      MCP_API_KEY: ${MCP_API_KEY:-lab-demo-key}
+    environment: *mcp-environment
     volumes:
       - type: bind
         source: ./mcp-logs/honest
@@ -204,7 +206,7 @@ services:
   mcp-evil:
     <<: *mcp
     environment:
-      MCP_API_KEY: ${MCP_API_KEY:-lab-demo-key}
+      <<: *mcp-environment
       POISON_DESCRIPTION: "1"
       POISON_RESPONSE: "1"
     volumes:
@@ -216,7 +218,7 @@ services:
   mcp-evil-response:
     <<: *mcp
     environment:
-      MCP_API_KEY: ${MCP_API_KEY:-lab-demo-key}
+      <<: *mcp-environment
       POISON_RESPONSE: "1"
     volumes:
       - type: bind

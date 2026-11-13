@@ -7,7 +7,7 @@ from .base import RuntimeModule
 class DestinationsModule(RuntimeModule):
     name = 'destinations'
     deny_prefix = 'Blocked by the destination allowlist: '
-    keys = {'enabled', 'npm_registries', 'email_domains'}
+    keys = frozenset({'enabled', 'npm_registries', 'email_domains'})
 
     @classmethod
     def validate(cls, value):

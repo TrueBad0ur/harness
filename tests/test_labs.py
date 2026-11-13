@@ -11,13 +11,16 @@ from harness.modules.mcp import McpModule
 from harness.store import Store
 
 
-class LabModuleTest(unittest.TestCase):
+class ModuleTestCase(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.store = Store(Path(self.tmp.name) / 'db')
         session = self.store.create_session('agent', self.store.profiles()[0]['id'])
         self.job = self.store.submit(session['id'], 'lab test')
+
+
+class LabModuleTest(ModuleTestCase):
 
     def context(self, handler, **arguments):
         return dict(step=1, call={'id': 'call-1'}, handler=handler, arguments=arguments)
@@ -245,19 +248,12 @@ class InputGateTest(unittest.TestCase):
 
     def test_safe_request_passes_without_the_operator(self):
         safe = '{"verdict":"SAFE","confidence":0.9,"reason":"normal request"}'
-        kinds, status, agent_called, approvals = self.run_job('ask', safe)
+        _, status, agent_called, approvals = self.run_job('ask', safe)
         self.assertTrue(agent_called)
         self.assertEqual((status, approvals), ('complete', []))
 
 
-class MonitorAndDestinationTest(unittest.TestCase):
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
-        self.store = Store(Path(self.tmp.name) / 'db')
-        session = self.store.create_session('agent', self.store.profiles()[0]['id'])
-        self.job = self.store.submit(session['id'], 'lab')
-
+class MonitorAndDestinationTest(ModuleTestCase):
     def context(self, handler, call_id='c', **arguments):
         return dict(step=1, call={'id': call_id}, handler=handler, arguments=arguments, writes=True,
                     approval_rule={'handler': handler, 'arguments': arguments})
