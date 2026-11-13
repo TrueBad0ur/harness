@@ -1,4 +1,6 @@
 """Registry for removable harness runtime modules."""
+import copy
+
 from .acl import AclModule
 from .approvals import ApprovalModule
 from .analytics import AnalyticsModule
@@ -57,8 +59,21 @@ def validate_module_config(value):
     return result
 
 
+def migrate_module_config(value):
+    """Fill fields added after a profile was saved; validation still rejects unknown fields."""
+    if not isinstance(value, dict):
+        return value
+    migrated = copy.deepcopy(default_module_config())
+    for name, config in value.items():
+        if name in migrated and isinstance(config, dict):
+            migrated[name].update(copy.deepcopy(config))
+        else:
+            migrated[name] = copy.deepcopy(config)
+    return migrated
+
+
 def build_modules(store, job):
-    configured = job['config'].get('modules') or default_module_config()
+    configured = migrate_module_config(job['config'].get('modules') or {})
     modules = [module_type(store, job, configured[name])
                for name, module_type in MODULE_TYPES.items()
                if configured.get(name, {}).get('enabled')]

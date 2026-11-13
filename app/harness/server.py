@@ -4,8 +4,6 @@ import json
 import os
 import threading
 import time
-import urllib.error
-import urllib.request
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -55,7 +53,9 @@ def model_form(store, body):
         raise ValueError('API key must be a single line of at most 4096 characters')
     if type(clear) is not bool:
         raise ValueError('clear_api_key must be true or false')
-    effective_key = None if clear else api_key or store.model_api_key()
+    current = store.model_connection() or {}
+    reusable = store.model_api_key(current) if current.get('endpoint') == connection['endpoint'] else None
+    effective_key = None if clear else api_key or reusable
     return connection, api_key or None, clear, effective_key
 
 

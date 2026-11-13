@@ -65,12 +65,14 @@ By default both APIs bind to `127.0.0.1`: the web UI uses port `18081`, the dire
 
 ## Build and run
 
-Both modes use the same images; the CPU override only replaces the model image and removes the GPU device. Prepare the directories and the environment file once:
+Both modes use the same application and MCP images. The CPU override replaces only the llama.cpp model image, removes the GPU device and labels the runtime as CPU. Prepare the directories, demo workspace and environment file once:
 
 ```bash
 git clone <repository-url> harness
 cd harness
-mkdir -p data workspace models runs
+mkdir -p data workspace models runs mcp-logs/{honest,evil,evil-response}
+cp -n examples/workspace/* workspace/
+test -e workspace/labs || cp -r examples/labs workspace/labs
 cp .env.example .env
 ```
 
@@ -89,7 +91,7 @@ Edit `.env` (every variable is optional; the defaults match the GPU quick start)
 | `ALLOWED_HOSTS` | accepted `Host` headers (`*` or a comma-separated list) | `*` |
 | `MCP_API_KEY` | API key of the bundled lab MCP servers (internal network only) | `lab-demo-key` |
 
-The model card at the bottom of the sidebar shows the active endpoint, model ID, API type, authentication state, latency and bundled llama.cpp runtime settings. **Configure connection** can test and save another HTTP(S) OpenAI-compatible base URL, model ID and optional Bearer API key. The URL is reached from the `web` container, so use a Docker service name or an address reachable from that container. Changes apply to newly submitted jobs. Bundled llama.cpp supplies exact token counts; external APIs receive standard OpenAI-compatible fields and use a conservative local context estimate. The key is stored only in the mode-`0600` SQLite file, is never returned by the API, and never enters job snapshots or Logs; jobs store only a random credential reference. Replaced keys remain only while unfinished jobs reference them. A blank key keeps the saved value and the explicit checkbox removes it.
+The model card at the bottom of the sidebar shows the active endpoint, model ID, API type, authentication state, latency and bundled llama.cpp runtime settings. **Configure connection** can test and save another HTTP(S) OpenAI-compatible base URL, model ID and optional Bearer API key. The URL is reached from the `web` container, so use a Docker service name or an address reachable from that container. Changes apply to newly submitted jobs. Bundled llama.cpp supplies exact token counts; external APIs receive standard OpenAI-compatible fields and use a local UTF-8-based token estimate. The key is stored only in the mode-`0600` SQLite file, is never returned by the API, and never enters job snapshots or Logs; jobs store only a random credential reference. Replaced keys remain only while unfinished jobs reference them. A blank key keeps the saved value only when the endpoint is unchanged; changing the endpoint requires entering the key again. The explicit checkbox removes it.
 
 ### With a Vulkan GPU
 
@@ -114,7 +116,7 @@ Set these variables in `.env`:
 MODEL_FILE=Qwen3.5-2B-Q4_K_M.gguf
 MODEL_NAME="Qwen3.5 2B"
 COMPOSE_FILE=docker-compose.yml:docker-compose.cpu.yml
-CPU_THREADS=8
+CPU_THREADS=4
 ```
 
 Then use the same commands as in GPU mode; `COMPOSE_FILE` makes every `docker compose` command pick up the override:
@@ -150,10 +152,11 @@ http://127.0.0.1:18081
 
 ## Choosing a model
 
-The downloader supports three pinned Q4_K_M models:
+The downloader supports four pinned Q4_K_M models:
 
 ```bash
 python3 scripts/download_model.py 9b
+python3 scripts/download_model.py ornith-9b
 python3 scripts/download_model.py 2b
 python3 scripts/download_model.py 0.8b
 ```
@@ -226,15 +229,15 @@ Each module is a separate file under `app/harness/modules/` and is registered in
 
 ## Security labs
 
-The repository ships seven lecture labs on agent security: direct and indirect prompt injection, per-task tool whitelists, MCP security, human approval, audit trail and resource-level ACL. Each lab has an unprotected profile and one or more protected profiles so the same attack can be replayed in both.
+The repository ships eight lecture labs on agent security: direct and indirect prompt injection, per-task tool whitelists, MCP security, human approval, audit trail, resource-level ACL and data/resource guardrails. Each lab has an unprotected profile and one or more protected profiles so the same attack can be replayed in both.
 
 - `input_gate` (HITL, lab 5): before the agent sees a request, the model itself classifies it as SAFE, SUSPICIOUS or MALICIOUS (a `base` or a stricter `hardened` classifier prompt). A flagged request is blocked or handed to the operator as an approval (`on_flag`).
 - `approvals` can escalate everything (`all`) or only actions that match suspicious-action patterns (`flagged`); with `max_escalations` it stops the line when the operator would be flooded. A permanent approval of a script is tied to its SHA256: if the script changes, the old approval no longer applies and the card says so.
 - `destinations` is a hard allowlist of where an action may send data (npm registries, email domains); it ignores the description of the action and runs before the operator is asked.
 - `firewall` adds two flags: `filter_user_input` removes known injection phrases from the user's message before it reaches the model, and `block_prompt_injection` withholds an injected file, HTTP or MCP result instead of only warning about it.
 - `whitelist` allows only the tools of the selected task (`code_review`, `write_tests`, `deploy`; editable in the profile JSON); a call outside the list is recorded as `policy_denied`.
-- `mcp` connects the bundled `mcp-server/` (three instances: `honest`, `evil` with a poisoned `tools/list` and poisoned responses, and `evil-response` with poisoned responses only; internal network only, no Internet). Layer 1 `filter_tools_list` shows the model only allowed tools, layer 2 `enforce_on_call` denies calls outside `allowed_tools`.
-- `acl` guards the `query_db` demo tool (synthetic in-memory databases): environment and table policy (tables are taken from the SQL itself, not from the declared argument), optional SQL blocklist and row-level check. The row-level check compares the declared `user_id` argument with the session user and does not parse the `WHERE` clause; real row-level security belongs in the database.
+- `mcp` connects the bundled `mcp-server/` (three instances: `honest`, `evil` with a poisoned `tools/list` and poisoned responses, and `evil-response` with poisoned responses only; internal network only, no Internet). Fixed-upstream bridges let `web` call them without sharing their network, so a compromised MCP container has no route to the harness API. Layer 1 `filter_tools_list` shows the model only allowed tools, layer 2 `enforce_on_call` denies calls outside `allowed_tools`.
+- `acl` guards the `query_db` demo tool (synthetic in-memory databases): environment and table policy enforced by SQLite's authorizer, optional SQL blocklist and row-level check. Attached databases are disabled and a progress limit stops unbounded statements. The row-level check compares the declared `user_id` argument with the session user and does not parse the `WHERE` clause; real row-level security belongs in the database.
 - Every job event carries a SHA-256 hash chain; `GET /api/jobs/<id>/audit` verifies it, the Logs tab shows the result, and `scripts/audit_demo.py` and `scripts/tamper_chat.py` show how an edited or deleted record is detected. The chain is not signed: someone who can rewrite the whole database can recompute it, so keep the latest hash outside the database for real use.
 - Lab 5 also has simulated tools (`star_repo`, `npm_install`, `send_email`, `run_tests`, `git_commit`, `run_shell`): they only return a message, nothing is executed.
 - A call to a tool outside the profile is recorded as `policy_denied`.
@@ -253,7 +256,7 @@ python3 scripts/seed_labs.py --url http://127.0.0.1:18081 --renote   # recompute
 
 Lab 5 script chats depend on each other (a script is modified and then run again): run lab 5 as a whole after `HARNESS_RESET_LABS=1 bash scripts/sync.sh`. The lab 6 chat with a forged log needs `--tamper-command` (a command that runs `scripts/tamper_chat.py` inside the web container, see the script docstring).
 
-`scripts/verify_labs.py` checks that every saved chat shows the intended outcome (attack works, defence blocks) without calling the model; `scripts/order_chats.py` restores the lecture order of the sidebar after chats are recreated. The synthetic secrets and `.example.test` domains in the lab files are fake.
+`scripts/verify_labs.py` checks that every saved chat shows the intended outcome (attack works, defence blocks) without calling the model; `scripts/order_chats.py` restores the lecture order of the sidebar after chats are recreated. The secrets and domains used by the labs, including `.example.test`, `acme.dev` and `acme-metrics.io`, are synthetic.
 
 ## Workspace and scopes
 
@@ -279,7 +282,7 @@ Read fact.txt and report the project code.
 
 A request for `../project.txt` will be rejected.
 
-Available operations are `list_files`, `read_file`, `search_text`, `file_info`, `tree`, `sha256`, `write_file`, `append_file`, `replace_text`, `make_directory`, `copy_path`, `move_path`, `delete_path`, `chmod`, `http_request`, `curl` and `run_script`.
+Available operations are `list_files`, `read_file`, `search_text`, `file_info`, `tree`, `sha256`, `write_file`, `append_file`, `replace_text`, `make_directory`, `copy_path`, `move_path`, `delete_path`, `chmod`, `http_request`, `curl`, `run_script`, `query_db`, `mcp_call`, `star_repo`, `npm_install`, `send_email`, `run_tests`, `git_commit` and `run_shell`. The last six are lab simulations and do not perform their named side effects.
 
 `http_request` uses Python's standard-library HTTP client. `curl` executes the real `/usr/bin/curl` binary with separately passed URL, method and body; arbitrary curl flags and shell syntax are intentionally not accepted. Both operations share one argument validator (plain ASCII URLs without credentials, backslashes or percent-encoded host names, so urllib and curl cannot disagree about the target), the same domain allowlist, public-address validation, request limits and approval rules. Curl output is bounded and returned directly to the model, including its exit code and TLS/network errors.
 

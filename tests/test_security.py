@@ -219,7 +219,7 @@ class SecurityTest(unittest.TestCase):
                 Worker(store, root, 'http://unused').process(store.claim())
 
             persisted = json.dumps(store.session(session['id'])['messages'], ensure_ascii=False)
-            events = json.dumps(store.session_jobs(session['id']), ensure_ascii=False)
+            events = json.dumps(store.session_page(session['id'])[0], ensure_ascii=False)
             second_request = json.dumps(captured_requests[1], ensure_ascii=False)
             for value in (persisted, events, second_request):
                 self.assertNotIn(leaked, value)

@@ -268,7 +268,7 @@ class Tools:
             raise ValueError('File exceeds the 12000-byte limit')
         return path.read_text(encoding='utf-8')
 
-    def execute(self, name, args):
+    def execute(self, name, args, allowed_tables=None):
         definition = self.definitions.get(name)
         if definition is None:
             raise ValueError(f'Tool is unknown, disabled or read-only: {name}')
@@ -281,10 +281,12 @@ class Tools:
         operation = getattr(self, f'_do_{handler}', None)
         if operation is None:
             raise ValueError(f'Unsupported operation: {handler}')
+        if handler == 'query_db':
+            return operation(definition, args, path, allowed_tables)
         return operation(definition, args, path)
 
-    def _do_query_db(self, definition, args, path):
-        return run_query(args['env'], args['sql'])
+    def _do_query_db(self, definition, args, path, allowed_tables=None):
+        return run_query(args['env'], args['sql'], allowed_tables)
 
     def _do_star_repo(self, definition, args, path):
         return f'OK (simulated): starred {args["repo"]}'

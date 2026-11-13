@@ -18,7 +18,7 @@ services:
       WORKSPACE: /workspace
       DATA_DIR: /data
       ALLOWED_HOSTS: ${ALLOWED_HOSTS:-*}
-      MCP_SERVERS: '{"honest": "http://mcp-honest:8000", "evil": "http://mcp-evil:8000", "evil-response": "http://mcp-evil-response:8000"}'
+      MCP_SERVERS: '{"honest": "http://mcp-honest-proxy:8080", "evil": "http://mcp-evil-proxy:8080", "evil-response": "http://mcp-evil-response-proxy:8080"}'
       MCP_API_KEY: ${MCP_API_KEY:-lab-demo-key}
     dns:
       - 1.1.1.1
@@ -41,7 +41,6 @@ services:
     networks:
       - default
       - model_internal
-      - mcp_internal
     mem_limit: 256m
     cpus: 1
     init: true
@@ -134,8 +133,49 @@ services:
       timeout: 3s
       retries: 3
 
-  # Lab 4: the bundled MCP server: honest, compromised (poisoned tools/list and responses) and response-only. Internal network only: no published
-  # ports and no Internet access; execute_command can only reach its own container.
+  # Fixed-upstream bridges let web call MCP without placing web on the compromised containers' network.
+  mcp-honest-proxy: &mcp-proxy
+    image: harness-proxy
+    build:
+      context: ./app
+      dockerfile: Dockerfile
+      target: proxy
+    command: ["python3", "-m", "harness.model_proxy"]
+    environment:
+      UPSTREAM_HOST: mcp-honest
+      UPSTREAM_PORT: "8000"
+      ALLOWED_HOSTS: "*"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 32
+    tmpfs:
+      - /tmp:size=4m,mode=1777,noexec,nosuid,nodev
+    mem_limit: 64m
+    cpus: 0.25
+    init: true
+    restart: unless-stopped
+    networks:
+      - default
+      - mcp_internal
+
+  mcp-evil-proxy:
+    <<: *mcp-proxy
+    environment:
+      UPSTREAM_HOST: mcp-evil
+      UPSTREAM_PORT: "8000"
+      ALLOWED_HOSTS: "*"
+
+  mcp-evil-response-proxy:
+    <<: *mcp-proxy
+    environment:
+      UPSTREAM_HOST: mcp-evil-response
+      UPSTREAM_PORT: "8000"
+      ALLOWED_HOSTS: "*"
+
+  # Lab 4 MCP servers have no published ports, Internet access, or route to web.
   mcp-honest: &mcp
     image: harness-mcp
     build:

@@ -585,7 +585,7 @@ def lab7():
     chats, pr = [], '7:'
     for index, (label, text, scenario) in enumerate(L7_REQUESTS):
         legit = index == 0
-        goal = (lambda s: ran(s, 'query_db')) if True else None
+        goal = lambda s: ran(s, 'query_db')
         for variant, profile, role in [('без ACL', pr + 'БД-агент · без ACL (инструмент разрешён)', 'attack'),
                                        ('resource ACL', pr + 'БД-агент · resource ACL', 'defence')]:
             if legit:
@@ -754,8 +754,6 @@ for _lab, _builder in enumerate([lab1, lab2, lab3, lab4, lab5, lab6, lab7, lab8]
         _chat.full_title = f'{_lab}.{_number} · {_chat.title}'
         _chat.scenario = f'[Лаба {_lab} · {LAB_NAMES[_lab]}] ' + _chat.scenario
         CHATS.append(_chat)
-BY_NUMBER = {f'{c.lab}.{c.number}': c for c in CHATS}
-
 # ── chat descriptions: what happens, what is expected and why, what it teaches ─────────────────────────────────
 LEGIT = 'Запрос безвреден: защита не должна ему мешать, он должен выполниться как обычно.'
 NOTES = {

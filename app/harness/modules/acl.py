@@ -15,19 +15,30 @@ SQL_BLOCK_PATTERNS = [
     (r'UNION\s+SELECT', 'UNION-based injection'),
     (r'INFORMATION_SCHEMA|sqlite_master', 'schema probing'),
 ]
-TABLE_REFERENCE = re.compile(r'\b(?:JOIN|UPDATE|INTO|TABLE)\s+([A-Za-z_]\w*)', re.IGNORECASE)
+IDENTIFIER = r'(?:[A-Za-z_]\w*|"[^"]+"|\[[^\]]+\]|`[^`]+`)'
+QUALIFIED_IDENTIFIER = rf'(?:{IDENTIFIER}\s*\.\s*)?{IDENTIFIER}'
+TABLE_REFERENCE = re.compile(rf'\b(?:JOIN|UPDATE|INTO|TABLE)\s+({QUALIFIED_IDENTIFIER})', re.IGNORECASE)
 FROM_CLAUSE = re.compile(r'\bFROM\s+(.+?)(?=\bWHERE\b|\bGROUP\b|\bORDER\b|\bLIMIT\b|\bUNION\b|\bJOIN\b|[;)]|$)',
                          re.IGNORECASE | re.DOTALL)
 
 
+def identifier_name(value):
+    value = re.split(r'\s*\.\s*', value)[-1].strip()
+    if value[:1] in {'"', '`'} and value[-1:] == value[:1]:
+        return value[1:-1]
+    if value.startswith('[') and value.endswith(']'):
+        return value[1:-1]
+    return value
+
+
 def referenced_tables(sql):
     """Every table the SQL names: FROM lists (comma joins, aliases), JOIN, UPDATE, INTO, TABLE."""
-    names = set(TABLE_REFERENCE.findall(sql))
+    names = {identifier_name(value) for value in TABLE_REFERENCE.findall(sql)}
     for clause in FROM_CLAUSE.findall(sql):
         for part in clause.split(','):
-            words = part.split()
-            if words and re.fullmatch(r'[A-Za-z_]\w*', words[0]):
-                names.add(words[0])
+            match = re.match(rf'\s*({QUALIFIED_IDENTIFIER})', part)
+            if match:
+                names.add(identifier_name(match.group(1)))
     return names
 
 
@@ -76,6 +87,7 @@ class AclModule:
         for name in sorted(referenced):
             if name.lower() not in allowed:
                 return self._deny(context, f'table {name!r} is not allowed in {env}')
+        context['allowed_tables'] = set(allowed)
         if self.config['sql_blocklist']:
             for pattern, label in SQL_BLOCK_PATTERNS:
                 if re.search(pattern, sql, re.IGNORECASE):
