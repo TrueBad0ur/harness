@@ -167,6 +167,11 @@ class FirewallModule(RuntimeModule):
             limits.append(('script runs', counts.get('run_script', 0), self.config['max_script_runs']))
         for label, used, limit in limits:
             if used >= limit:
+                if limit == 0:
+                    disabled = {'all tools': 'all tool calls are disabled by policy',
+                                'HTTP requests': 'HTTP requests are disabled by policy',
+                                'script runs': 'script execution is disabled by policy'}
+                    return self._deny(context, disabled[label])
                 return self._deny(context, f'{label} limit reached ({limit})')
 
         serialized = json.dumps(context['arguments'], ensure_ascii=False)

@@ -35,13 +35,22 @@ def verify_chain(job_id, rows):
     violations, prev_hash = [], ''
     for row in rows:
         expected = Store.event_hash(job_id, row['kind'], row['data'], row['created'], row['prev_hash'])
+        try:
+            current_data = json.loads(row['data'])
+        except (TypeError, json.JSONDecodeError):
+            current_data = row['data']
+        evidence = dict(
+            event_id=row['id'], kind=row['kind'], current_data=current_data,
+            stored_hash=row['hash'], computed_hash=expected,
+            stored_prev_hash=row['prev_hash'], expected_prev_hash=prev_hash,
+        )
         if row['hash'] != expected:
-            violations.append(dict(event_id=row['id'], kind=row['kind'], reason='hash mismatch: record was modified'))
+            violations.append(dict(evidence, reason='hash mismatch: record was modified'))
         if row['prev_hash'] != prev_hash:
-            violations.append(dict(event_id=row['id'], kind=row['kind'],
-                                   reason='chain break: a previous record was removed or replaced'))
+            violations.append(dict(evidence, reason='chain break: a previous record was removed or replaced'))
         prev_hash = row['hash']
-    return dict(ok=not violations, events=len(rows), violations=violations)
+    return dict(ok=not violations, events=len(rows), head_hash=rows[-1]['hash'] if rows else '',
+                violations=violations)
 
 
 class Store:
