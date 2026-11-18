@@ -9,7 +9,7 @@
   <script src="/app.js" defer></script>
 </head>
 <body>
-  <aside class="sidebar">
+  <aside id="sidebar" class="sidebar">
     <a class="brand" href="/" aria-label="Harness Lab"><span class="brand-mark">h<span>_</span></span><span>Harness<span class="brand-light"> / Lab</span></span></a>
     <div class="sidebar-intro" data-i18n="sidebarIntro">Local model. Visible process.</div>
     <div class="new-session">
@@ -54,11 +54,14 @@
   </dialog>
   <main>
     <header class="topbar">
-      <div class="tabs" role="tablist" aria-label="Sections" data-i18n-aria-label="sections">
-        <button id="chat-tab" class="tab active" role="tab" aria-selected="true" data-i18n="chatTab">Chat</button>
-        <button id="editor-tab" class="tab" role="tab" aria-selected="false"><span data-i18n="workshopTab">Workshop</span> <span>↗</span></button>
-        <button id="internals-tab" class="tab" role="tab" aria-selected="false" data-i18n="internalsTab">Internals</button>
-        <button id="logs-tab" class="tab" role="tab" aria-selected="false" data-logs-copy="tab">Logs</button>
+      <div class="topbar-left">
+        <button id="sidebar-toggle" class="control-button sidebar-toggle" type="button" aria-controls="sidebar" aria-expanded="true" aria-label="Collapse sidebar" title="Collapse sidebar"><span aria-hidden="true">‹</span></button>
+        <div class="tabs" role="tablist" aria-label="Sections" data-i18n-aria-label="sections">
+          <button id="chat-tab" class="tab active" role="tab" aria-selected="true" data-i18n="chatTab">Chat</button>
+          <button id="editor-tab" class="tab" role="tab" aria-selected="false"><span data-i18n="workshopTab">Workshop</span> <span>↗</span></button>
+          <button id="internals-tab" class="tab" role="tab" aria-selected="false" data-i18n="internalsTab">Internals</button>
+          <button id="logs-tab" class="tab" role="tab" aria-selected="false" data-logs-copy="tab">Logs</button>
+        </div>
       </div>
       <div class="topbar-right"><span id="queue-status" class="queue-status">One worker · idle</span><div class="display-controls"><button id="language-toggle" class="control-button" type="button" aria-label="Switch language to Russian" title="Switch language to Russian">RU</button><button id="theme-toggle" class="control-button theme-toggle" type="button" aria-label="Switch to dark theme" title="Switch to dark theme"><span aria-hidden="true">☾</span></button></div></div>
     </header>
@@ -93,7 +96,6 @@
     <section id="internals-view" class="view hidden">
       <div class="internals-heading">
         <div><div id="internals-eyebrow" class="eyebrow">AGENT LOOP / INTERNALS</div><h1 id="internals-title">How a tool call travels</h1><p id="internals-intro" class="muted"></p></div>
-        <button id="internals-reset" class="outline">Reset</button>
       </div>
       <div class="internals-lesson">
         <div id="internals-actors" class="internals-actors"></div>

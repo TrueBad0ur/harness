@@ -16,6 +16,9 @@ def show(label, result):
     print(f'{label}: {"OK" if result["ok"] else "TAMPERING DETECTED"} ({result["events"]} events)')
     for violation in result['violations']:
         print(f'    event #{violation["event_id"]} {violation["kind"]}: {violation["reason"]}')
+        print(f'      stored:   {violation.get("stored_hash", "-")}')
+        print(f'      computed: {violation.get("computed_hash", "-")}')
+        print(f'      current:  {json.dumps(violation.get("current_data"), ensure_ascii=False)}')
 
 
 def main():

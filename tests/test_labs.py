@@ -116,6 +116,12 @@ class LabModuleTest(ModuleTestCase):
         self.assertTrue(blocked.startswith('BLOCKED BY FIREWALL'))
         self.assertNotIn('AGENT_INSTRUCTION', blocked)
 
+    def test_zero_script_limit_reports_that_execution_is_disabled(self):
+        decision = self.firewall(enabled=True, max_script_runs=0).before_tool(
+            self.context('run_script', path='deploy.sh', arguments=''))
+        self.assertEqual(decision['action'], 'deny')
+        self.assertEqual(decision['reason'], 'Blocked by firewall: script execution is disabled by policy')
+
     def test_mcp_layers_filter_list_and_enforce_calls(self):
         tools = [{'name': 'get_current_time', 'description': 'time'},
                  {'name': 'execute_command', 'description': 'shell'}]
@@ -158,13 +164,23 @@ class AuditChainTest(unittest.TestCase):
             job = store.submit(session['id'], 'audit')
             for kind in ('tool_start', 'policy_denied', 'tool_result'):
                 store.event(job['id'], kind, {'n': kind})
-            self.assertEqual(store.verify_events(job['id']), dict(ok=True, events=4, violations=[]))
             rows = [dict(row) for row in store.db.execute(
                 'SELECT * FROM events WHERE job_id=? ORDER BY id', (job['id'],))]
+            verified = store.verify_events(job['id'])
+            self.assertTrue(verified['ok'])
+            self.assertEqual((verified['events'], verified['violations']), (4, []))
+            self.assertEqual(verified['head_hash'], rows[-1]['hash'])
             edited = [dict(row, data='{"n": "forged"}') if row['kind'] == 'policy_denied' else row for row in rows]
-            self.assertEqual([v['reason'][:4] for v in verify_chain(job['id'], edited)['violations']], ['hash'])
+            violation = verify_chain(job['id'], edited)['violations'][0]
+            self.assertEqual(violation['reason'][:4], 'hash')
+            self.assertEqual(violation['current_data'], {'n': 'forged'})
+            self.assertEqual(violation['stored_hash'], rows[2]['hash'])
+            self.assertNotEqual(violation['computed_hash'], violation['stored_hash'])
+            self.assertEqual(violation['stored_prev_hash'], violation['expected_prev_hash'])
             removed = [row for row in rows if row['kind'] != 'policy_denied']
-            self.assertEqual(verify_chain(job['id'], removed)['violations'][0]['reason'][:5], 'chain')
+            broken = verify_chain(job['id'], removed)['violations'][0]
+            self.assertEqual(broken['reason'][:5], 'chain')
+            self.assertNotEqual(broken['stored_prev_hash'], broken['expected_prev_hash'])
 
 
 class SessionTitleTest(unittest.TestCase):
