@@ -17,7 +17,7 @@ The model handles one generation at a time. Profiles, chats and settings are sha
 
 ## Screenshots
 
-Ready-made lab chats in the English interface. The labs themselves (chat titles, notes, prompts) are in Russian.
+Ready-made lab chats and product views in the English interface.
 
 ![A lab note above the chat: a real-life example, what happens, what is expected, what actually happened and the takeaway. Chats are coloured and grouped into folders by lab.](docs/screenshots/en-chat-reallife.png)
 
@@ -39,9 +39,17 @@ Ready-made lab chats in the English interface. The labs themselves (chat titles,
 
 *Secret masking: the API key and token read from a file reach the model as `[REDACTED BY FIREWALL]`.*
 
+![Logs overview: per-chat totals for jobs, model and tool calls, tokens, duration, approvals, policy blocks, alerts and errors.](docs/screenshots/en-logs-overview.png)
+
+*Logs overview: per-chat totals for jobs, model and tool calls, tokens, duration, approvals, policy blocks, alerts and errors.*
+
 ![Logs tab: a record rewritten by an attacker breaks the SHA-256 hash chain, and the forged event number is shown.](docs/screenshots/en-logs-hashchain.png)
 
 *Logs tab: a record rewritten by an attacker breaks the SHA-256 hash chain, and the forged event number is shown.*
+
+![Workshop overview: profile instructions and the execution budget that bound the agent loop and model context.](docs/screenshots/en-workshop-overview.png)
+
+*Workshop overview: profile instructions and the execution budget that bound the agent loop and model context.*
 
 ![Workshop: runtime modules of a profile with a description for every switch.](docs/screenshots/en-workshop-modules.png)
 
@@ -50,6 +58,10 @@ Ready-made lab chats in the English interface. The labs themselves (chat titles,
 ![Internals: the whole path of a request, step by step, from the browser to the model, policy modules and tools.](docs/screenshots/en-internals.png)
 
 *Internals: the whole path of a request, step by step, from the browser to the model, policy modules and tools.*
+
+![Internals detail: the real input object, output decision and relevant code for the policy pipeline stage.](docs/screenshots/en-internals-detail.png)
+
+*Internals detail: the real input object, output decision and relevant code for the policy pipeline stage.*
 
 ## Requirements
 
