@@ -1,6 +1,6 @@
 # Local agent harness
 
-[Русская версия](README.ru.md)
+[Russian version](README.ru.md)
 
 ## TODO
 
