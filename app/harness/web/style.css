@@ -360,7 +360,7 @@ main{
   position:relative
 }
 .topbar{
-  height:73px;
+  height:6dvh;
   flex:none;
   border-bottom:1px solid var(--line);
   padding:0 34px;
@@ -430,11 +430,15 @@ main{
   min-height:0
 }
 .chat-heading{
-  padding:28px 38px 18px;
+  padding:1.4dvh 2.5vw .8dvh;
   display:flex;
   justify-content:space-between;
   align-items:center;
   gap:15px
+}
+.chat-heading h1{
+  margin:.3dvh 0;
+  font-size:2.3dvh
 }
 .eyebrow,.section-label{
   color:var(--accent);
@@ -446,7 +450,7 @@ main{
   display:flex;
   gap:20px;
   align-items:center;
-  padding:0 38px 17px;
+  padding:0 2.5vw 1dvh;
   font-size:10px;
   color:var(--muted);
   border-bottom:1px solid var(--line)
@@ -479,7 +483,7 @@ progress::-moz-progress-bar{
   flex:1;
   min-height:0;
   overflow:auto;
-  padding:28px max(38px,calc((100% - 850px)/2));
+  padding:1.5dvh max(2.5vw,16%);
   scroll-behavior:smooth
 }
 .welcome{
@@ -523,14 +527,14 @@ progress::-moz-progress-bar{
   color:var(--accent)
 }
 .message{
-  margin:0 0 20px;
-  line-height:1.75
+  margin:0 0 1.4dvh;
+  line-height:1.65
 }
 .message-label{
   font-size:9px;
   letter-spacing:1.6px;
   color:var(--muted);
-  margin-bottom:9px;
+  margin-bottom:.6dvh;
   display:flex;
   gap:10px;
   align-items:center
@@ -557,7 +561,7 @@ progress::-moz-progress-bar{
   font-size:13px
 }
 .message.assistant{
-  padding:8px 0 3px
+  padding:.4dvh 0 .2dvh
 }
 .message.interim .message-content{
   color:var(--muted);
@@ -692,8 +696,8 @@ progress::-moz-progress-bar{
 .job-footer{
   font:10px ui-monospace,monospace;
   color:var(--muted);
-  margin:10px 0 30px;
-  padding-top:7px;
+  margin:.8dvh 0 1.8dvh;
+  padding-top:.7dvh;
   display:flex;
   justify-content:space-between;
   gap:15px
@@ -707,7 +711,7 @@ progress::-moz-progress-bar{
 .snapshot{
   font-size:10px;
   color:var(--muted);
-  margin:0 0 24px
+  margin:0 0 1.6dvh
 }
 .snapshot summary{
   cursor:pointer;
@@ -739,7 +743,7 @@ progress::-moz-progress-bar{
   overflow-wrap:anywhere
 }
 .composer-area{
-  padding:15px max(38px,calc((100% - 850px)/2)) 18px
+  padding:1dvh max(2.5vw,16%) 1.2dvh
 }
 .composer-area form{
   border:1px solid var(--composer-line);
@@ -752,9 +756,9 @@ progress::-moz-progress-bar{
   border:0;
   background:transparent;
   resize:none;
-  min-height:62px;
+  min-height:5dvh;
   max-height:180px;
-  padding:10px 8px;
+  padding:.7dvh .6vw;
   font-size:13px
 }
 .composer-area textarea:focus-visible{
@@ -786,7 +790,7 @@ progress::-moz-progress-bar{
   color:var(--note);
   font-size:9px;
   text-align:center;
-  margin-top:10px
+  margin-top:.6dvh
 }
 .notice{
   background:var(--notice-bg);
@@ -1074,13 +1078,13 @@ code{
     padding:0 24px
   }
   .chat-heading{
-    padding:24px
+    padding:1.4dvh 2.3vw .8dvh
   }
   .chat-heading h1{
-    font-size:23px
+    font-size:2.2dvh
   }
   .context-bar{
-    padding:0 24px 17px;
+    padding:0 2.3vw 1dvh;
     gap:10px
   }
   .feed,.composer-area{
@@ -1183,8 +1187,8 @@ code{
     height:100dvh
   }
   .topbar{
-    height:55px;
-    padding:0 15px
+    height:6dvh;
+    padding:0 4vw
   }
   .queue-status{
     display:none
@@ -1208,11 +1212,11 @@ code{
     margin-left:3px
   }
   .chat-heading{
-    padding:20px 17px 12px;
+    padding:1.2dvh 4vw .8dvh;
     align-items:flex-start
   }
   .chat-heading h1{
-    font-size:20px
+    font-size:2.1dvh
   }
   .chat-heading .eyebrow{
     font-size:8px
@@ -1223,7 +1227,7 @@ code{
     max-width:100px
   }
   .context-bar{
-    padding:0 17px 14px;
+    padding:0 4vw .9dvh;
     font-size:9px;
     gap:8px
   }
@@ -1231,7 +1235,7 @@ code{
     width:45px
   }
   .feed{
-    padding:18px
+    padding:1.2dvh 4vw
   }
   .welcome{
     margin:3vh 0
@@ -1246,7 +1250,7 @@ code{
     margin-bottom:17px
   }
   .composer-area{
-    padding:10px 14px 12px
+    padding:.8dvh 4vw 1dvh
   }
   .composer-note{
     font-size:8px
@@ -1473,15 +1477,6 @@ code{
   color:var(--muted);
   font:8px ui-monospace,monospace;
   line-height:1.3
-}
-.internals-instruction{
-  padding:12px 15px;
-  margin-bottom:16px;
-  border:1px solid var(--notice-border);
-  border-radius:10px;
-  background:var(--notice-bg);
-  color:var(--notice-text);
-  font-size:12px
 }
 .internals-pipeline{
   display:flex;

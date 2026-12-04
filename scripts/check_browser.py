@@ -53,7 +53,6 @@ with sync_playwright() as p:
         expect(page.locator(f'[data-internal-step="{index}"]')).to_have_class(re.compile(r'\bselected\b'))
     expect(page.locator('.internals-stage pre')).to_have_count(0)
     expect(page.locator('.internals-io-grid section')).to_have_count(2)
-    expect(page.locator('#internals-instruction')).to_contain_text('Select any step')
     page.screenshot(path=str(OUT / 'web-internals-dark.png'), full_page=True)
     page.locator('#language-toggle').click()
     expect(page.locator('#internals-title')).to_have_text('Как harness превращает сообщение в контролируемые действия')

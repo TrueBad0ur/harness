@@ -135,6 +135,14 @@ class LocalizationAssetsTest(unittest.TestCase):
         self.assertIn("localStorage.getItem('harness-theme')", script)
         self.assertIn(':root[data-theme="dark"]', style)
 
+    def test_chat_chrome_uses_compact_vertical_spacing(self):
+        style = (Path(__file__).resolve().parents[1] / 'app' / 'harness' / 'web' / 'style.css').read_text(encoding='utf-8')
+        self.assertIn('height:6dvh', style)
+        self.assertIn('padding:1.4dvh 2.5vw .8dvh', style)
+        self.assertIn('padding:0 2.5vw 1dvh', style)
+        self.assertIn('padding:1.5dvh max(2.5vw,16%)', style)
+        self.assertIn('min-height:5dvh', style)
+
     def test_internals_tab_has_localized_static_pipeline(self):
         web = Path(__file__).resolve().parents[1] / 'app' / 'harness' / 'web'
         html = (web / 'index.html').read_text(encoding='utf-8')
@@ -144,6 +152,7 @@ class LocalizationAssetsTest(unittest.TestCase):
         self.assertIn('id="internals-view"', html)
         self.assertIn('id="internals-actors"', html)
         self.assertIn('id="internals-pipeline"', html)
+        self.assertNotIn('id="internals-instruction"', html)
         self.assertIn('const internalsSteps =', script)
         self.assertIn('<tool_call>', script)
         self.assertIn("actor:{en:'MODEL API'", script)
@@ -178,6 +187,7 @@ class LocalizationAssetsTest(unittest.TestCase):
         self.assertIn('.internals-stage', style)
         self.assertNotIn('.internals-packet', style)
         self.assertNotIn('@keyframes internals-send', style)
+        self.assertNotIn('.internals-instruction', style)
 
     def test_browser_routes_have_server_side_spa_fallback(self):
         root = Path(__file__).resolve().parents[1]

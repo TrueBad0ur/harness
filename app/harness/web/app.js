@@ -52,7 +52,6 @@ const internalsCopy = {
   en: {
     eyebrow:'AGENT SYSTEM / INTERNALS', title:'How the harness turns a message into controlled actions',
     intro:'This is the complete theoretical path with every protection enabled. A real profile skips disabled modules, may finish without a tool, or may stop at a denial or approval.',
-    instruction:'Select any step. The panel below explains what enters it, what the harness does and what leaves it.',
     input:'WHAT ENTERS THIS STEP', output:'WHAT THIS STEP PASSES ON', example:'EXAMPLE OF ACTUAL DATA', code:'RELEVANT CODE', source:'Source',
     browser:'BROWSER', browserText:'Sends messages to the harness API and renders saved state. It never contacts the model directly.',
     harness:'HARNESS CORE', harnessText:'Owns the queue, context, agent loop, policies, approvals and tools.',
@@ -69,7 +68,6 @@ const internalsCopy = {
   ru: {
     eyebrow:'СИСТЕМА АГЕНТА / ИЗНУТРИ', title:'Как harness превращает сообщение в контролируемые действия',
     intro:'Это полный теоретический путь со всеми включёнными защитами. В реальном профиле отключённые модули пропускаются, а запуск может закончиться без инструмента или остановиться на запрете или подтверждении.',
-    instruction:'Выбери любой этап. Ниже показано, что в него входит, что делает harness и что выходит.',
     input:'ЧТО ПРИХОДИТ НА ЭТАП', output:'ЧТО ЭТАП ПЕРЕДАЁТ ДАЛЬШЕ', example:'ПРИМЕР РЕАЛЬНЫХ ДАННЫХ', code:'СВЯЗАННЫЙ КОД', source:'Источник',
     browser:'БРАУЗЕР', browserText:'Отправляет сообщения в API harness и показывает сохранённое состояние. К модели напрямую не обращается.',
     harness:'ЯДРО HARNESS', harnessText:'Управляет очередью, контекстом, циклом агента, политиками, подтверждениями и инструментами.',
@@ -341,7 +339,6 @@ function renderInternals() {
   $('#internals-title').textContent = copy.title;
   $('#internals-intro').textContent = copy.intro;
   $('#internals-actors').innerHTML = `<div class="internals-system-map"><div class="internals-core-flow"><div class="internals-actor-box"><strong>${h(copy.browser)}</strong><span>${h(copy.browserText)}</span></div><div class="internals-actor-arrow"><b>→</b><small>${h(copy.http)}</small></div><div class="internals-actor-box core"><strong>${h(copy.harness)}</strong><span>${h(copy.harnessText)}</span></div><div class="internals-actor-arrow"><b>↔</b><small>${h(copy.api)}</small></div><div class="internals-actor-box"><strong>${h(copy.llama)}</strong><span>${h(copy.llamaText)}</span></div><div class="internals-actor-arrow"><b>↔</b><small>${h(copy.tokens)}</small></div><div class="internals-actor-box model"><strong>${h(copy.model)}</strong><span>${h(copy.modelText)}</span></div></div><div class="internals-branch-label">↓ ${h(copy.branches)} ↓</div><div class="internals-side-flow"><div class="internals-actor-box module"><strong>${h(copy.gate)}</strong><span>${h(copy.gateText)}</span></div><div class="internals-actor-box module"><strong>${h(copy.modules)}</strong><span>${h(copy.modulesText)}</span></div><div class="internals-actor-box tool"><strong>${h(copy.tools)}</strong><span>${h(copy.toolsText)}</span></div><div class="internals-actor-box tool"><strong>${h(copy.mcp)}</strong><span>${h(copy.mcpText)}</span></div><div class="internals-actor-box tool"><strong>${h(copy.demo)}</strong><span>${h(copy.demoText)}</span></div><div class="internals-actor-box storage"><strong>${h(copy.storage)}</strong><span>${h(copy.storageText)}</span></div></div></div>`;
-  $('#internals-instruction').textContent = copy.instruction;
   pipeline.innerHTML = internalsSteps.map((step, index) => {
     const stage = `<button class="internals-stage ${index === internalsSelected ? 'selected' : ''}" data-internal-step="${index}"><span class="internals-actor">${h(step.actor[language])}</span><strong>${h(step.title[language])}</strong></button>`;
     if (index === internalsSteps.length - 1) return stage;
