@@ -8,12 +8,17 @@ ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / 'runs'
 OUT.mkdir(exist_ok=True)
 errors = []
-base_url = os.environ.get('HARNESS_URL', 'http://127.0.0.1:18081')
+base_url = os.environ.get('HARNESS_URL', 'http://127.0.0.1:18109')
 with sync_playwright() as p:
     browser = p.chromium.launch(headless=True)
     page = browser.new_page(viewport={'width': 1440, 'height': 1000})
     page.on('pageerror', lambda error: errors.append(str(error)))
     page.goto(base_url, wait_until='networkidle')
+    if page.locator('#login-screen:not(.hidden)').count():
+        page.locator('#login-username').fill(os.environ.get('HARNESS_USERNAME', 'admin'))
+        page.locator('#login-password').fill(os.environ.get('HARNESS_PASSWORD', ''))
+        page.locator('#login-form button[type=submit]').click()
+        page.wait_for_selector('#login-screen.hidden')
     expect(page).to_have_url(re.compile(r'/chat/[^/]+$'))
     expect(page.locator('html')).to_have_attribute('lang', 'en')
     expect(page.locator('#chat-tab')).to_have_text('Chat')
@@ -30,6 +35,12 @@ with sync_playwright() as p:
     expect(page.locator('html')).to_have_attribute('data-theme', 'dark')
     page.reload(wait_until='networkidle')
     expect(page.locator('html')).to_have_attribute('data-theme', 'dark')
+    page.locator('#sidebar-toggle').click()
+    expect(page.locator('#sidebar')).to_be_hidden()
+    page.reload(wait_until='networkidle')
+    expect(page.locator('#sidebar')).to_be_hidden()
+    page.locator('#sidebar-toggle').click()
+    expect(page.locator('#sidebar')).to_be_visible()
     page.screenshot(path=str(OUT / 'web-chat-dark.png'), full_page=True)
     chat_url = page.url
     page.locator('#internals-tab').click()
@@ -41,14 +52,15 @@ with sync_playwright() as p:
     page.go_forward(wait_until='networkidle')
     expect(page).to_have_url(re.compile(r'/internals$'))
     expect(page.locator('#internals-view')).to_be_visible()
-    expect(page.locator('[data-internal-step="0"]')).to_have_class(re.compile(r'\bactive\b'))
-    for index in range(11):
+    expect(page.locator('[data-internal-step="0"]')).to_have_class(re.compile(r'\bselected\b'))
+    for index in range(14):
         page.locator(f'[data-internal-step="{index}"]').click()
-        expect(page.locator(f'[data-internal-step="{index + 1}"]')).to_have_class(re.compile(r'\bactive\b'))
-    expect(page.locator('#internals-instruction')).to_contain_text('run is complete')
+        expect(page.locator(f'[data-internal-step="{index}"]')).to_have_class(re.compile(r'\bselected\b'))
+    expect(page.locator('.internals-stage pre')).to_have_count(0)
+    expect(page.locator('.internals-io-grid section')).to_have_count(2)
     page.screenshot(path=str(OUT / 'web-internals-dark.png'), full_page=True)
     page.locator('#language-toggle').click()
-    expect(page.locator('#internals-title')).to_have_text('Как целиком работает harness')
+    expect(page.locator('#internals-title')).to_have_text('Как harness превращает сообщение в контролируемые действия')
     page.screenshot(path=str(OUT / 'web-internals-ru-dark.png'), full_page=True)
     page.locator('#language-toggle').click()
     page.reload(wait_until='networkidle')

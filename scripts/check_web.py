@@ -4,19 +4,18 @@ import json
 import os
 import time
 import urllib.error
-import urllib.request
 import uuid
 from pathlib import Path
 
+from harness_api import Api
+
 ROOT = Path(__file__).resolve().parent.parent
-BASE = os.environ.get('HARNESS_URL', 'http://127.0.0.1:18081').rstrip('/') + '/api/'
+BASE = os.environ.get('HARNESS_URL', 'http://127.0.0.1:18109').rstrip('/') + '/api/'
+CLIENT = Api(BASE, timeout=10)
 
 
 def api(path, body=None):
-    request = urllib.request.Request(BASE + path, data=json.dumps(body).encode() if body is not None else None,
-                                     headers={'Content-Type': 'application/json'})
-    with urllib.request.urlopen(request, timeout=10) as response:
-        return json.load(response)
+    return CLIENT.call('POST' if body is not None else 'GET', path, body)
 
 
 def wait(session_id, job_id):
@@ -69,8 +68,16 @@ def resume():
     print('PASS: model recalled the codeword after web container restart')
 
 
+def user_workspace():
+    """Host path of the workspace the logged-in account actually sees."""
+    user = api('state').get('user')
+    if not user:
+        return ROOT / 'workspace'
+    return ROOT / 'workspace' / 'users' / user['id']
+
+
 def tools():
-    folder = ROOT / 'workspace' / '_web_checks'
+    folder = user_workspace() / '_web_checks'
     folder.mkdir(exist_ok=True)
     word = 'CEDAR_' + uuid.uuid4().hex[:8]
     (folder / 'fact.txt').write_text('Project code: ' + word)

@@ -37,8 +37,9 @@ class Handler(BaseHTTPRequestHandler):
             if body is not None and len(body) != length:
                 return self.send_error(400)
             headers = {'Host': f'{UPSTREAM_HOST}:{UPSTREAM_PORT}'}
-            if self.headers.get('Content-Type'):
-                headers['Content-Type'] = self.headers['Content-Type']
+            for name in ['Content-Type', 'Authorization', 'X-API-Key']:
+                if self.headers.get(name):
+                    headers[name] = self.headers[name]
             upstream = http.client.HTTPConnection(UPSTREAM_HOST, UPSTREAM_PORT, timeout=120)
             upstream.request(self.command, self.path, body=body, headers=headers)
             response = upstream.getresponse()

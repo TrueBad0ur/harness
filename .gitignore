@@ -1,7 +1,11 @@
 /models/
 /runs/
+/mcp-logs/
+/mcp-server/app/logs/
 /data/
 /workspace/
+/backup-*/
+/.deployed
 
 __pycache__/
 *.py[cod]

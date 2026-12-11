@@ -10,7 +10,8 @@ EXPECTED = {
     'list_files', 'read_file', 'write_file', 'search_text', 'file_info',
     'tree', 'sha256', 'make_directory', 'append_file', 'replace_text',
     'copy_path', 'move_path', 'delete_path', 'chmod', 'http_request',
-    'curl', 'run_script',
+    'curl', 'run_script', 'query_db', 'star_repo', 'npm_install',
+    'send_email', 'run_tests', 'git_commit', 'run_shell', 'mcp_call',
 }
 
 
@@ -39,6 +40,6 @@ try:
     assert readonly_names == {'list_files', 'read_file', 'search_text',
                               'file_info', 'tree', 'sha256'}, readonly_names
     assert set(CATALOG) == EXPECTED, set(CATALOG)
-    print('PASS: 17 operations; Bash, stdlib HTTP and real curl work in web container; action tools filtered in read-only mode')
+    print('PASS: 25 operations; Bash, stdlib HTTP and real curl work in web container; action tools filtered in read-only mode')
 finally:
     shutil.rmtree(root)
