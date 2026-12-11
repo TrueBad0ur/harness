@@ -1,3 +1,10 @@
+@font-face{
+  font-family:Inter;
+  src:url('InterVariable.woff2') format('woff2');
+  font-weight:100 900;
+  font-style:normal;
+  font-display:swap
+}
 :root{
   color-scheme:light;
   --bg:#f6f7fb;
@@ -312,6 +319,16 @@ label{
 .model-test-status.ready{color:var(--accent);border-color:#365cf555}
 .model-test-status.error{color:var(--red);border-color:#ef535055}
 .model-dialog-actions{display:flex;justify-content:flex-end;gap:9px}
+#demo-dialog{width:min(560px,calc(100vw - 28px));max-height:calc(100vh - 28px);padding:0;overflow:hidden;border:1px solid var(--line);border-radius:16px;color:var(--text);background:var(--panel);box-shadow:0 24px 80px #0005}
+#demo-dialog::backdrop{background:#10131a99;backdrop-filter:blur(3px)}
+.demo-dialog-card{padding:24px}
+.demo-dialog-heading{display:flex;justify-content:space-between;gap:20px}
+.demo-dialog-heading h2{margin:5px 0 0}
+.demo-options{display:grid;gap:10px;margin-top:18px}
+.demo-option{display:flex;flex-direction:column;gap:4px;padding:14px 16px;border:1px solid var(--line);border-radius:12px;color:var(--text);background:var(--panel);text-align:left;font:inherit;cursor:pointer}
+.demo-option:hover,.demo-option:focus-visible{border-color:var(--accent);background:var(--panel2)}
+.demo-option strong{font-size:14px}
+.demo-option span{color:var(--muted);font-size:12px;line-height:1.45}
 .model-security-note{margin:18px 0 0;padding-top:14px;border-top:1px solid var(--line);color:var(--muted);font-size:10px;line-height:1.5}
 .model-line{
   display:flex;

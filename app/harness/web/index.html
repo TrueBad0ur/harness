@@ -64,6 +64,19 @@
       <p class="model-security-note" data-model-copy="security">This connection belongs to your account. The key is stored in the protected SQLite file and is never returned to the browser.</p>
     </div>
   </dialog>
+  <dialog id="demo-dialog" aria-labelledby="demo-dialog-title">
+    <div class="demo-dialog-card">
+      <div class="demo-dialog-heading">
+        <div><div class="eyebrow" data-i18n="demoEyebrow">LECTURE SETS</div><h2 id="demo-dialog-title" data-i18n="demoTitle">Add demo chats</h2></div>
+        <button id="demo-dialog-close" type="button" class="dialog-close" aria-label="Close">×</button>
+      </div>
+      <p class="muted" data-i18n="demoIntro">Choose the language of the lab set to add to this account. Existing chats are kept.</p>
+      <div class="demo-options">
+        <button type="button" class="demo-option" data-demo-language="en"><strong data-i18n="demoEnglish">English labs</strong><span data-i18n="demoEnglishHint">Six English scenarios: prompt injection, MCP, approvals, audit and redaction.</span></button>
+        <button type="button" class="demo-option" data-demo-language="ru"><strong data-i18n="demoRussian">Russian labs</strong><span data-i18n="demoRussianHint">The full Russian lecture set with all 96 chats.</span></button>
+      </div>
+    </div>
+  </dialog>
   <main>
     <header class="topbar">
       <div class="topbar-left">

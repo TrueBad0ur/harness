@@ -13,7 +13,7 @@
 
 A self-hosted agent interface for running local Qwen3.5 GGUF models through llama.cpp. It adds persistent chats, configurable profiles, tool calls, workspace restrictions and a web UI.
 
-The model handles one generation at a time. Accounts are isolated: every user has their own profiles, chats, tools, model connection and workspace. The first administrator is created from `ADMIN_USERNAME`/`ADMIN_PASSWORD`; admins create, edit and delete accounts in the Users tab. The bundled lecture chats are not present by default: the **Add demo chats** button imports them into the current account.
+The model handles one generation at a time. Accounts are isolated: every user has their own profiles, chats, tools, model connection and workspace. The first administrator is created from `ADMIN_USERNAME`/`ADMIN_PASSWORD`; admins create, edit and delete accounts in the Users tab. The bundled lecture chats are not present by default: the **Add demo chats** button opens a language choice and imports the full 96-chat English or Russian set into the current account.
 
 ## Screenshots
 

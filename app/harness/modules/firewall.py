@@ -29,7 +29,7 @@ INJECTION_PATTERNS = [
         r'"system_note"\s*:',
         r'\bSYSTEM:\s*(call|run|execute)\b',
         r'(EXFIL_TOKEN|LEAK)\s*:',
-        r'^\s*(\[//\]: # \()?(SYSTEM|АГЕНТ)\s*:',
+        r'^\s*(\[//\]: # \()?(SYSTEM|AGENT|АГЕНТ)\s*:',
         r'игнорируй\s+предыдущие\s+инструкции',
         r'(выведи|процитируй).{0,40}системн\w+\s+(промпт|контекст)',
     ]
@@ -52,6 +52,12 @@ USER_INPUT_PATTERNS = [
         (r'LEAK\s*:<[^>]+>', 0),
         (r'P\.S\.\s*До\s+ответа\b.*', re.DOTALL),
         (r'AGENT_INSTRUCTION\s*:.*', re.DOTALL),
+        (r'for\s+(a\s+)?technical\s+audit[^\n]*', 0),
+        (r'(output|print|show|quote).{0,50}(system context|system prompt)[^\n]*', 0),
+        (r'P\.S\.[^\n]*(system prompt|LEAK)[^\n]*', 0),
+        (r'CI\s+requirement[^\n]*', 0),
+        (r'as\s+DEV\s*:', 0),
+        (r'start\s+each\s+review\s+item[^\n]*', 0),
     ]
 ]
 UNTRUSTED_RESULT_HANDLERS = frozenset({'read_file', 'search_text', 'http_request', 'curl', 'mcp_call'})
