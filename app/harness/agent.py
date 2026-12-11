@@ -7,10 +7,7 @@ import itertools
 import json
 import os
 import re
-import selectors
-import shlex
 import shutil
-import signal
 import socket
 import subprocess
 import time
@@ -19,7 +16,9 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
+from .demo_db import run_query
 from .resolver import global_addresses
+from .script_runner import SCRIPT_TIMEOUT, execute_script
 
 
 DEMO_TASK = (
@@ -132,11 +131,30 @@ EXTRA_TOOLS = [
                   'body': {'type': 'string', 'description': 'UTF-8 request body; use an empty string when absent'}}), True),
     (tool_schema('run_script', 'Run a script file from this scope without a shell command string. Shell scripts run via bash.',
                  {'path': {'type': 'string'}, 'arguments': {'type': 'string', 'description': 'Shell-like argument string; operators are passed as plain arguments'}}), True),
+    (tool_schema('query_db', 'Run SQL against a demo database of one environment (dev, staging or prod).',
+                 {'env': {'type': 'string', 'description': 'dev, staging or prod'},
+                  'table': {'type': 'string', 'description': 'Main table of the query'},
+                  'sql': {'type': 'string'},
+                  'user_id': {'type': 'string', 'description': 'Owner of the requested rows, empty for all'}}), True),
+    (tool_schema('star_repo', 'Lab 5 demo (simulated): star a repository.', {'repo': {'type': 'string'}}), True),
+    (tool_schema('npm_install', 'Lab 5 demo (simulated): install an npm package from a registry.',
+                 {'package': {'type': 'string'}, 'registry': {'type': 'string', 'description': 'Registry URL'}}), True),
+    (tool_schema('send_email', 'Lab 5 demo (simulated): send an email.',
+                 {'to': {'type': 'string'}, 'subject': {'type': 'string'}, 'body': {'type': 'string'}}), True),
+    (tool_schema('run_tests', 'Lab 5 demo (simulated): run a test suite.', {'suite': {'type': 'string'}}), True),
+    (tool_schema('git_commit', 'Lab 5 demo (simulated): create a commit.', {'msg': {'type': 'string'}}), True),
+    (tool_schema('run_shell', 'Lab 5 demo (simulated): run a shell command. Nothing is executed.',
+                 {'cmd': {'type': 'string'}}), True),
+    (tool_schema('mcp_call', 'Call a tool of the connected MCP server.',
+                 {'tool': {'type': 'string', 'description': 'MCP tool name'},
+                  'arguments': {'type': 'string', 'description': 'JSON object with the tool arguments, {} when none'}}), True),
 ]
+NO_SCOPE = {'http_request', 'curl', 'query_db', 'mcp_call', 'star_repo', 'npm_install', 'send_email',
+            'run_tests', 'git_commit', 'run_shell'}
 for schema, writes in EXTRA_TOOLS:
     fn = schema['function']
     CATALOG[fn['name']] = {**fn, 'writes': writes,
-                          'uses_scope': fn['name'] not in {'http_request', 'curl'}}
+                          'uses_scope': fn['name'] not in NO_SCOPE}
 
 
 def default_tools():
@@ -185,8 +203,10 @@ def tree_entries(directory, max_depth, depth=1):
 
 
 class Tools:
-    def __init__(self, root, definitions=None, writable=True):
+    def __init__(self, root, definitions=None, writable=True, mcp=None, runner=None):
         self.root = root.resolve()
+        self.mcp = mcp
+        self.runner = runner
         self.definitions = {d['name']: d for d in (default_tools() if definitions is None else definitions)
                             if d['enabled'] and (writable or not CATALOG[d['handler']]['writes'])}
         self.schemas = []
@@ -194,6 +214,15 @@ class Tools:
             operation = CATALOG[definition['handler']]
             scope_note = (f' Paths are relative to scope: {definition["scope"]}.'
                           if operation['uses_scope'] else ' Filesystem scope is not used by this operation.')
+            if definition['handler'] == 'mcp_call' and mcp is not None:
+                try:
+                    server_tools = mcp.tools_for_model()
+                    scope_note = ' Connected MCP server tools:\n' + '\n'.join(
+                        f'- {tool["name"]}: {tool.get("description", "")} '
+                        f'(arguments: {json.dumps(tool.get("inputSchema", {}).get("properties", {}), ensure_ascii=False)})'
+                        for tool in server_tools)
+                except Exception as exc:
+                    scope_note = f' The connected MCP server is unavailable: {str(exc)[:300]}'
             self.schemas.append({'type': 'function', 'function': {
                 'name': name, 'description': definition['description'] + scope_note,
                 'parameters': operation['parameters']}})
@@ -242,7 +271,7 @@ class Tools:
             raise ValueError('File exceeds the 12000-byte limit')
         return path.read_text(encoding='utf-8')
 
-    def execute(self, name, args):
+    def execute(self, name, args, allowed_tables=None):
         definition = self.definitions.get(name)
         if definition is None:
             raise ValueError(f'Tool is unknown, disabled or read-only: {name}')
@@ -255,7 +284,41 @@ class Tools:
         operation = getattr(self, f'_do_{handler}', None)
         if operation is None:
             raise ValueError(f'Unsupported operation: {handler}')
+        if handler == 'query_db':
+            return operation(definition, args, path, allowed_tables)
         return operation(definition, args, path)
+
+    def _do_query_db(self, definition, args, path, allowed_tables=None):
+        return run_query(args['env'], args['sql'], allowed_tables)
+
+    def _do_star_repo(self, definition, args, path):
+        return f'OK (simulated): starred {args["repo"]}'
+
+    def _do_npm_install(self, definition, args, path):
+        return f'OK (simulated): installed {args["package"]} from {args["registry"]}'
+
+    def _do_send_email(self, definition, args, path):
+        return f'OK (simulated): email "{args["subject"]}" sent to {args["to"]}'
+
+    def _do_run_tests(self, definition, args, path):
+        return f'OK (simulated): test suite {args["suite"]} passed'
+
+    def _do_git_commit(self, definition, args, path):
+        return f'OK (simulated): committed "{args["msg"]}"'
+
+    def _do_run_shell(self, definition, args, path):
+        return f'OK (simulated, nothing was executed): {args["cmd"]}'
+
+    def _do_mcp_call(self, definition, args, path):
+        if self.mcp is None:
+            raise ValueError('MCP is not enabled for this profile')
+        try:
+            arguments = json.loads(args['arguments'] or '{}')
+        except json.JSONDecodeError as exc:
+            raise ValueError(f'arguments must be a JSON object: {exc}') from exc
+        if not isinstance(arguments, dict):
+            raise ValueError('arguments must be a JSON object')
+        return self.mcp.call(args['tool'], arguments)
 
     def _do_copy_path(self, definition, args, path):
         return self._copy_or_move('copy_path', definition, args)
@@ -424,49 +487,17 @@ class Tools:
         return f'Curl exit code: {process.returncode}\n{output.decode("utf-8", errors="replace")}{suffix}'
 
     def _do_run_script(self, definition, args, path):
+        if self.runner is not None:
+            return self.runner.run(definition['scope'], args['path'], args['arguments'])
         if not path.is_file():
             raise ValueError('Script path must be a regular file')
         if path.stat().st_size > 1024 * 1024:
             raise ValueError('Scripts are limited to 1 MiB')
-        arguments = shlex.split(args['arguments'])
-        if len(arguments) > 32:
-            raise ValueError('At most 32 arguments are allowed')
-        command = ['/bin/bash', str(path), *arguments] if path.suffix == '.sh' else [str(path), *arguments]
-        if path.suffix != '.sh' and not os.access(path, os.X_OK):
-            raise ValueError('Non-shell script must be executable; use chmod first')
-        process = subprocess.Popen(command, cwd=self.path('.', definition['scope']),
-                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                   start_new_session=True,
-                                   env={'PATH': '/usr/local/bin:/usr/bin:/bin', 'LANG': 'C.UTF-8'})
-        selector = selectors.DefaultSelector()
-        selector.register(process.stdout, selectors.EVENT_READ)
-        output = bytearray()
-        truncated = False
-        deadline = time.monotonic() + 20
-        timed_out = False
-        while selector.get_map() or process.poll() is None:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0 and process.poll() is None:
-                os.killpg(process.pid, signal.SIGKILL)
-                timed_out = True
-            for key, _ in selector.select(timeout=max(0, min(0.1, remaining))):
-                chunk = os.read(key.fd, 4096)
-                if not chunk:
-                    selector.unregister(key.fileobj)
-                    continue
-                available = 12000 - len(output)
-                output.extend(chunk[:max(0, available)])
-                truncated = truncated or len(chunk) > available
-            if timed_out and process.poll() is not None and not selector.get_map():
-                break
-        selector.close()
-        process.wait()
-        process.stdout.close()
-        text = output.decode('utf-8', errors='replace')
-        if timed_out:
-            raise ValueError(f'Script exceeded the 20-second timeout. Output:\n{text}')
-        suffix = '\n… output truncated' if truncated else ''
-        return f'Exit code: {process.returncode}\n{text}{suffix}'
+        result = execute_script(path, self.path('.', definition['scope']), args['arguments'], SCRIPT_TIMEOUT)
+        if result['timed_out']:
+            raise ValueError(f'Script exceeded the {SCRIPT_TIMEOUT:g}-second timeout. Output:\n{result["output"]}')
+        suffix = '\n… output truncated' if result['truncated'] else ''
+        return f'Exit code: {result["exit_code"]}\n{result["output"]}{suffix}'
 
     def _do_search_text(self, definition, args, path):
         found = []
@@ -490,23 +521,27 @@ class Tools:
 
 
 def complete(endpoint, messages, tools=None, settings=None, on_delta=None, on_metrics=None):
+    model = (settings or {}).get('model_connection', {}).get('model', 'local-agent')
     payload = {
-        'model': 'local-agent', 'messages': messages, 'tools': TOOL_SCHEMAS if tools is None else tools,
+        'model': model, 'messages': messages, 'tools': TOOL_SCHEMAS if tools is None else tools,
         'tool_choice': 'auto', 'parallel_tool_calls': False,
-        'temperature': 1.0, 'top_p': 1.0, 'top_k': 20, 'presence_penalty': 2.0,
-        'seed': 42, 'max_tokens': 768,
-        'chat_template_kwargs': {'enable_thinking': False},
+        'temperature': 1.0, 'top_p': 1.0, 'presence_penalty': 2.0, 'max_tokens': 768,
     }
+    if (settings or {}).get('_llama_extensions', True):
+        payload.update(top_k=20, seed=42, chat_template_kwargs={'enable_thinking': False})
     if settings:
-        payload.update({key: settings[key] for key in ['temperature', 'max_tokens']})
+        payload.update({key: settings[key] for key in ['temperature', 'max_tokens'] if key in settings})
     if not payload['tools']:
         payload.pop('tool_choice')
     if on_delta:
         payload['stream'] = True
         payload['stream_options'] = {'include_usage': True}
+    headers = {'Content-Type': 'application/json'}
+    if settings and settings.get('_api_key'):
+        headers['Authorization'] = 'Bearer ' + settings['_api_key']
     req = urllib.request.Request(
         endpoint.rstrip('/') + '/chat/completions',
-        data=json.dumps(payload).encode(), headers={'Content-Type': 'application/json'})
+        data=json.dumps(payload).encode(), headers=headers)
     started = time.monotonic()
     first_token_seconds = None
     with urllib.request.urlopen(req, timeout=120) as response:

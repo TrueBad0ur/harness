@@ -1,5 +1,3 @@
-import json
-import sqlite3
 import tempfile
 import threading
 import unittest
@@ -7,7 +5,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
 
-from harness.engine import Worker, default_config, fit_context
+from harness.engine import Worker, fit_context
 from harness.agent import Tools
 from harness.store import Store
 from harness.modules.approvals import ApprovalModule
@@ -137,7 +135,15 @@ class LocalizationAssetsTest(unittest.TestCase):
         self.assertIn("localStorage.getItem('harness-theme')", script)
         self.assertIn(':root[data-theme="dark"]', style)
 
-    def test_internals_tab_has_localized_interactive_pipeline(self):
+    def test_chat_chrome_uses_compact_vertical_spacing(self):
+        style = (Path(__file__).resolve().parents[1] / 'app' / 'harness' / 'web' / 'style.css').read_text(encoding='utf-8')
+        self.assertIn('height:6dvh', style)
+        self.assertIn('padding:1.4dvh 2.5vw .8dvh', style)
+        self.assertIn('padding:0 2.5vw 1dvh', style)
+        self.assertIn('padding:1.5dvh max(2.5vw,16%)', style)
+        self.assertIn('min-height:5dvh', style)
+
+    def test_internals_tab_has_localized_static_pipeline(self):
         web = Path(__file__).resolve().parents[1] / 'app' / 'harness' / 'web'
         html = (web / 'index.html').read_text(encoding='utf-8')
         script = (web / 'app.js').read_text(encoding='utf-8')
@@ -146,11 +152,26 @@ class LocalizationAssetsTest(unittest.TestCase):
         self.assertIn('id="internals-view"', html)
         self.assertIn('id="internals-actors"', html)
         self.assertIn('id="internals-pipeline"', html)
+        self.assertNotIn('id="internals-instruction"', html)
         self.assertIn('const internalsSteps =', script)
         self.assertIn('<tool_call>', script)
-        self.assertIn("actor:{en:'LLAMA.CPP'", script)
+        self.assertIn("actor:{en:'MODEL API'", script)
         self.assertIn('.internals-actors', style)
-        self.assertIn('function advanceInternals', script)
+        self.assertIn('function selectInternals', script)
+        self.assertIn('<strong>${h(step.title[language])}</strong></button>', script)
+        self.assertNotIn('<strong>${h(step.title[language])}</strong><pre>${h(step.payload[language])}</pre>', script)
+        self.assertNotIn("inspect:'", script)
+        self.assertIn('step.input[language]', script)
+        self.assertIn('step.output[language]', script)
+        self.assertIn('step.inputData', script)
+        self.assertIn('step.outputData', script)
+        self.assertIn("example:'EXAMPLE OF ACTUAL DATA'", script)
+        self.assertIn("example:'ПРИМЕР РЕАЛЬНЫХ ДАННЫХ'", script)
+        self.assertIn('.internals-io-grid', style)
+        self.assertNotIn('function advanceInternals', script)
+        self.assertNotIn('internalsSending', script)
+        self.assertNotIn('internalsTimer', script)
+        self.assertNotIn('id="internals-reset"', html)
         self.assertIn("setTab('internals')", script)
         self.assertIn('approval_requested', script)
         self.assertIn('policy_denied', script)
@@ -158,9 +179,15 @@ class LocalizationAssetsTest(unittest.TestCase):
         self.assertIn('global_addresses', script)
         self.assertIn('ModulePipeline', script)
         self.assertIn('SQLITE / LOGS', script)
+        self.assertIn('sanitize_messages', script)
+        self.assertIn('sanitize_response', script)
+        self.assertIn('always_allow_actions', script)
+        self.assertIn('verify_chain', script)
         self.assertIn('.internals-system-map', style)
         self.assertIn('.internals-stage', style)
-        self.assertIn('.internals-packet', style)
+        self.assertNotIn('.internals-packet', style)
+        self.assertNotIn('@keyframes internals-send', style)
+        self.assertNotIn('.internals-instruction', style)
 
     def test_browser_routes_have_server_side_spa_fallback(self):
         root = Path(__file__).resolve().parents[1]
@@ -171,7 +198,7 @@ class LocalizationAssetsTest(unittest.TestCase):
         self.assertIn("`/chat/${encodeURIComponent(session.id)}`", script)
         self.assertIn("`/workshop/${encodeURIComponent(draftId)}`", script)
         self.assertIn("navigate('/internals')", script)
-        self.assertIn("parts[0] in {'chat', 'workshop', 'internals', 'logs'}", server)
+        self.assertIn("parts[0] in {'chat', 'workshop', 'internals', 'logs', 'users'}", server)
 
     def test_logs_tab_has_per_chat_metrics_and_raw_events(self):
         web = Path(__file__).resolve().parents[1] / 'app' / 'harness' / 'web'
@@ -182,15 +209,54 @@ class LocalizationAssetsTest(unittest.TestCase):
         self.assertIn('id="logs-view"', html)
         self.assertIn('id="logs-summary"', html)
         self.assertIn('id="logs-events"', html)
+        self.assertIn('id="logs-scope-toggle"', html)
+        self.assertIn('id="logs-load-earlier"', html)
+        self.assertIn('#logs-load-earlier{', style)
+        self.assertIn('calc((100% - 1220px)/2)', style)
         self.assertIn('function renderLogs()', script)
-        self.assertIn('jobs.slice().reverse().map(job =>', script)
-        self.assertIn('job.events.slice().reverse().map(event =>', script)
+        self.assertIn('async function loadAllLogs(', script)
+        self.assertIn("'jobs?limit=20'", script)
+        self.assertIn('allLogSummary', script)
+        self.assertIn('visibleJobs.slice().reverse().map(job =>', script)
+        self.assertIn("job.events.filter(event => event.kind !== 'delta').slice().reverse().map(event =>", script)
         self.assertIn('<details class="log-job"', script)
         self.assertIn('<summary class="log-job-summary">', script)
         self.assertIn('model_metrics', script)
         self.assertIn('tool_metrics', script)
+        self.assertIn('function renderForensicEvidence(', script)
+        self.assertIn('data-audit-evidence=', script)
+        self.assertIn('chat-forensics', script)
+        self.assertIn('function displayedToolResult(', script)
+        self.assertIn('computed_hash', script)
+        self.assertIn('stored_hash', script)
+        self.assertIn('.log-forensics', style)
+        self.assertIn('.hash-comparison', style)
         self.assertIn("`/logs/${encodeURIComponent(session.id)}`", script)
         self.assertIn('.logs-summary', style)
+
+    def test_sidebar_exposes_model_connection_and_editor(self):
+        web = Path(__file__).resolve().parents[1] / 'app' / 'harness' / 'web'
+        html = (web / 'index.html').read_text(encoding='utf-8')
+        script = (web / 'app.js').read_text(encoding='utf-8')
+        style = (web / 'style.css').read_text(encoding='utf-8')
+        for identifier in ['model-endpoint', 'model-id', 'model-settings-open', 'model-dialog',
+                           'model-connection-form', 'model-api-key', 'model-clear-api-key',
+                           'model-test', 'model-save']:
+            self.assertIn(f'id="{identifier}"', html)
+        self.assertIn('type="password"', html)
+        self.assertIn('<details class="model-details-panel"', html)
+        self.assertNotIn('<details class="model-details-panel" open', html)
+        self.assertIn('<summary class="model-summary">', html)
+        self.assertIn('id="sidebar-toggle"', html)
+        self.assertIn("localStorage.getItem('harness-sidebar-collapsed')", script)
+        self.assertIn("document.body.classList.toggle('sidebar-collapsed'", script)
+        self.assertIn('.sidebar-collapsed .sidebar', style)
+        self.assertIn("api('model/test'", script)
+        self.assertIn("api('model'", script)
+        self.assertIn('api_key_set', script)
+        self.assertIn('.model-endpoint', style)
+        self.assertIn('.model-details-panel[open]', style)
+        self.assertIn('flex:0 0 34px', style)
 
     def test_approval_and_firewall_controls_are_exposed_in_workshop(self):
         web = Path(__file__).resolve().parents[1] / 'app' / 'harness' / 'web'
@@ -211,6 +277,13 @@ class LocalizationAssetsTest(unittest.TestCase):
         self.assertNotIn('data-module-key="always_allow_http_domains"', html)
         self.assertIn('function renderApprovalRules()', script)
         self.assertIn('data-remove-approval-domain', script)
+        self.assertIn("api('profiles/' + encodeURIComponent(draftId)", script)
+        self.assertIn("replace('{name}', () => draft.name)", script)
+        self.assertEqual(script.count('function clearSelectedSession()'), 1)
+        self.assertEqual(script.count('clearSelectedSession();'), 2)
+        self.assertEqual(script.count("localStorage.removeItem('harness-session')"), 1)
+        for identifier in ['context-bar', 'model-details-panel', 'max-steps', 'max-tokens', 'context-tokens']:
+            self.assertNotIn(f'id="{identifier}"', html)
 
 
 class StoreTest(unittest.TestCase):
@@ -355,35 +428,6 @@ class StoreTest(unittest.TestCase):
             self.assertIn('changed after approval', decision['reason'])
             store.db.close()
 
-    def test_existing_database_migrates_module_and_analytics_columns(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / 'db'
-            config = default_config()
-            del config['modules']
-            db = sqlite3.connect(path)
-            db.executescript('''
-                CREATE TABLE profiles(id TEXT PRIMARY KEY, config TEXT NOT NULL);
-                CREATE TABLE sessions(id TEXT PRIMARY KEY, title TEXT NOT NULL, mode TEXT NOT NULL,
-                    profile_id TEXT NOT NULL REFERENCES profiles(id), messages TEXT NOT NULL, updated REAL NOT NULL);
-                CREATE TABLE jobs(id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL REFERENCES sessions(id),
-                    prompt TEXT NOT NULL, mode TEXT NOT NULL, config TEXT NOT NULL,
-                    status TEXT NOT NULL DEFAULT 'queued', cancel_requested INTEGER NOT NULL DEFAULT 0);
-                CREATE TABLE events(id INTEGER PRIMARY KEY AUTOINCREMENT, job_id INTEGER NOT NULL REFERENCES jobs(id),
-                    kind TEXT NOT NULL, data TEXT NOT NULL);
-            ''')
-            db.execute('INSERT INTO profiles VALUES (?,?)', ('default', json.dumps(config)))
-            db.commit()
-            db.close()
-
-            store = Store(path)
-            job_columns = {row['name'] for row in store.db.execute('PRAGMA table_info(jobs)')}
-            event_columns = {row['name'] for row in store.db.execute('PRAGMA table_info(events)')}
-            self.assertTrue({'runtime', 'created', 'started'} <= job_columns)
-            self.assertIn('created', event_columns)
-            self.assertEqual(set(store.profiles()[0]['config']['modules']),
-                             {'firewall', 'approvals', 'analytics'})
-            store.db.close()
-
     def test_worker_records_queue_and_model_analytics(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -469,19 +513,13 @@ class StoreTest(unittest.TestCase):
             self.assertEqual(store.job(job['id'])['status'], 'complete')
             store.db.close()
 
-    def test_defaults_and_legacy_default_profile_are_english(self):
+    def test_defaults_are_english(self):
         with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / 'db'
-            store = Store(path)
+            store = Store(Path(tmp) / 'db')
             profile = store.profiles()[0]
             self.assertEqual(profile['config']['name'], 'File assistant')
             self.assertEqual(store.create_session('agent', profile['id'])['title'], 'New chat')
-            profile['config']['name'] = 'Файловый помощник'
-            store.save_profile(profile['config'], profile['id'])
             store.db.close()
-            reopened = Store(path)
-            self.assertEqual(reopened.profiles()[0]['config']['name'], 'File assistant')
-            reopened.db.close()
 
     def test_delete_session_removes_history(self):
         with tempfile.TemporaryDirectory() as tmp:

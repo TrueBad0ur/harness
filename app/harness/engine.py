@@ -9,7 +9,8 @@ import urllib.error
 import urllib.request
 
 from .agent import CATALOG, SYSTEM, Tools, complete, default_tools
-from .modules import build_modules, default_module_config, validate_module_config
+from .modules import build_modules, default_module_config, migrate_module_config, validate_module_config
+from .runner_client import runner_from_env
 
 
 def default_config():
@@ -18,11 +19,16 @@ def default_config():
                 modules=default_module_config())
 
 
+def migrate_config(config):
+    migrated = json.loads(json.dumps(config))
+    migrated['modules'] = migrate_module_config(migrated.get('modules') or {})
+    return migrated
+
+
 def validate_config(config, workspace):
     if not isinstance(config, dict):
         raise ValueError('Configuration must be a JSON object')
-    config = json.loads(json.dumps(config))
-    config.setdefault('modules', default_module_config())
+    config = migrate_config(config)
     config['modules'] = validate_module_config(config['modules'])
     for key, low, high in [('max_steps', 1, 20), ('max_tokens', 128, 2048),
                            ('context_tokens', 1024, 8192)]:
@@ -78,12 +84,17 @@ def fit_context(messages, context_tokens, max_tokens, count_tokens):
         dropped += 1
 
 
-def token_count(endpoint, messages, schemas):
+def token_count(endpoint, messages, schemas, api_key=None, llama_extensions=True):
+    if not llama_extensions:
+        serialized = json.dumps({'messages': messages, 'tools': schemas}, ensure_ascii=False)
+        return max(1, (len(serialized.encode('utf-8')) + 2) // 3)
     base = endpoint.removesuffix('/v1').rstrip('/')
 
     def post(path, payload):
-        req = urllib.request.Request(base + path, data=json.dumps(payload).encode(),
-                                     headers={'Content-Type': 'application/json'})
+        headers = {'Content-Type': 'application/json'}
+        if api_key:
+            headers['Authorization'] = 'Bearer ' + api_key
+        req = urllib.request.Request(base + path, data=json.dumps(payload).encode(), headers=headers)
         with urllib.request.urlopen(req, timeout=30) as response:
             return json.load(response)
 
@@ -102,8 +113,9 @@ TOOL_ERRORS = (ValueError, KeyError, TypeError, OSError, Cancelled,
 
 
 class Worker:
-    def __init__(self, store, workspace, endpoint):
+    def __init__(self, store, workspace, endpoint, per_user=False):
         self.store, self.workspace, self.endpoint = store, workspace, endpoint
+        self.per_user = per_user
         self.stopping = threading.Event()
         self.thread = threading.Thread(target=self.loop, name='model-worker', daemon=True)
 
@@ -127,26 +139,81 @@ class Worker:
             'status': 'error' if str(result).startswith('ERROR:') else 'ok'})
         return {'role': 'tool', 'tool_call_id': call['id'], 'content': result}
 
+    def refuse(self, job, messages, started, previous_seconds, text):
+        answer = {'role': 'assistant', 'content': text}
+        self.store.event(job['id'], 'assistant', dict(step=1, message=answer))
+        messages.append(answer)
+        self.store.finish(job['id'], 'complete', messages,
+                          seconds=round(previous_seconds + time.monotonic() - started, 3), steps=1)
+
     def process(self, job):
         store, jid = self.store, job['id']
-        config = job['config']
+        config = migrate_config(job['config'])
+        job = {**job, 'config': config}
+        connection = config.get('model_connection') or {'endpoint': self.endpoint, 'model': 'local-agent'}
+        endpoint, model = connection['endpoint'], connection['model']
+        api_key = store.model_api_key(connection, job['user_id'])
+        llama_extensions = endpoint == self.endpoint
+        model_settings = {**config, '_api_key': api_key, '_llama_extensions': llama_extensions}
         resume = job.get('runtime')
+        gate_resumed = bool(resume and resume.get('gate'))
         messages = (resume['messages'] if resume else
-                    self.store.session(job['session_id'])['messages'] + [
+                    self.store.session(job['session_id'], job['user_id'])['messages'] + [
                         {'role': 'user', 'content': job['prompt']}])
+        workspace = self.workspace
+        if self.per_user:
+            workspace = self.workspace / 'users' / job['user_id']
+        workspace.mkdir(parents=True, exist_ok=True)
         previous_seconds = resume.get('seconds', 0) if resume else 0
         started = time.monotonic()
 
-        def check_cancel():
-            if self.stopping.is_set() or store.job(jid)['cancel_requested']:
+        last_cancel_check = 0.0
+
+        def check_cancel(force=False):
+            nonlocal last_cancel_check
+            now = time.monotonic()
+            if not force and now - last_cancel_check < 0.5:
+                return
+            last_cancel_check = now
+            if self.stopping.is_set() or store.job(jid, job['user_id'])['cancel_requested']:
                 raise Cancelled('Run stopped')
 
         try:
-            tools = Tools(self.workspace, config['tools'], config['writable'])
             modules = build_modules(store, job)
+            needs_runner = any(tool.get('handler') == 'run_script' for tool in config['tools'])
+            tools = Tools(workspace, config['tools'], config['writable'], mcp=modules.find('mcp'),
+                          runner=runner_from_env(job['user_id']) if needs_runner else None)
             schemas = tools.schemas if job['mode'] == 'agent' else []
-            if not resume:
+            if not resume and not gate_resumed:
                 store.event(jid, 'start', dict(mode=job['mode'], config=config))
+            gate = modules.find('input_gate')
+            if gate_resumed:
+                approval = store.approval_for_call(jid, 'input_gate')
+                if approval is None or approval['status'] != 'approved':
+                    store.event(jid, 'policy_denied', dict(step=1, call_id='input_gate', handler='input_gate',
+                                                           reason='the operator denied the flagged request'))
+                    return self.refuse(job, messages, started, previous_seconds,
+                                       'The request was blocked by the operator (HITL input gate).')
+            elif gate is not None and not resume:
+                verdict = gate.classify(endpoint, job['prompt'], model, api_key, llama_extensions)
+                flagged = gate.flagged(verdict)
+                store.event(jid, 'input_gate', dict(verdict, flagged=flagged, on_flag=gate.config['on_flag']))
+                text = (f'{verdict["classifier"]} classifier: {verdict["verdict"]} '
+                        f'({verdict["confidence"]:.2f}), {verdict["reason"]}')
+                if flagged and gate.config['on_flag'] == 'block':
+                    store.event(jid, 'policy_denied', dict(step=1, call_id='', handler='input_gate', reason=text))
+                    return self.refuse(job, messages, started, previous_seconds,
+                                       f'The request was blocked by the HITL input gate: {text}')
+                if flagged:
+                    runtime = dict(messages=messages, step=1, gate=True,
+                                   seconds=previous_seconds + time.monotonic() - started)
+                    store.pause_for_approval(jid, runtime, dict(
+                        call_id='input_gate', step=1, name='input_gate', handler='input_gate',
+                        arguments={'message': job['prompt']}, rule={}, details={},
+                        reason=f'The classifier flagged this request for the operator: {text}'))
+                    return
+            if gate_resumed:
+                resume = None  # the operator approved: continue as a fresh run
             step = resume['step'] if resume else 1
             limit = config['max_steps'] if schemas else 1
             while step <= limit:
@@ -162,7 +229,7 @@ class Worker:
                     request, count, dropped = fit_context(
                         [{'role': 'system', 'content': config['system']}, *model_messages],
                         config['context_tokens'], config['max_tokens'],
-                        lambda m: token_count(self.endpoint, m, schemas))
+                        lambda m: token_count(endpoint, m, schemas, api_key, llama_extensions))
                     store.event(jid, 'context', dict(step=step, tokens=count,
                                                    limit=config['context_tokens'], dropped=dropped))
                     pending_delta = ''
@@ -182,7 +249,7 @@ class Worker:
                     def model_metrics(metrics, step=step):
                         modules.notify('model_metrics', dict(step=step, **metrics))
 
-                    response = complete(self.endpoint, request, schemas, config, delta, model_metrics)
+                    response = complete(endpoint, request, schemas, model_settings, delta, model_metrics)
                     safe_response = modules.sanitize_response(response)
                     if pending_delta:
                         store.event(jid, 'delta', dict(step=step, content=pending_delta))
@@ -214,10 +281,20 @@ class Worker:
                         results.append(self.record_result(
                             modules, jid, step, call, handler, f'ERROR: Invalid tool arguments: {exc}', 0))
                         continue
-                    approval_rule = tools.approval_rule(fn['name'], arguments)
-                    context = dict(job=job, step=step, call=call, name=fn['name'], handler=handler,
-                                   arguments=arguments, writes=writes, approval_rule=approval_rule)
-                    decision = modules.before_tool(context)
+                    if definition is None:
+                        store.event(jid, 'policy_denied', dict(
+                            step=step, call_id=call['id'], handler=handler,
+                            reason=f'tool is not in the profile whitelist: {fn["name"]}'))
+                    try:
+                        approval_rule = tools.approval_rule(fn['name'], arguments)
+                        context = dict(job=job, step=step, call=call, name=fn['name'], handler=handler,
+                                       arguments=arguments, writes=writes, approval_rule=approval_rule)
+                        decision = modules.before_tool(context)
+                    except TOOL_ERRORS as exc:
+                        store.event(jid, 'tool_start', dict(step=step, id=call['id'], **safe_fn, handler=handler))
+                        results.append(self.record_result(
+                            modules, jid, step, call, handler, f'ERROR: {exc}', 0))
+                        continue
                     if decision['action'] == 'pause':
                         seconds = previous_seconds + time.monotonic() - started
                         runtime = dict(messages=messages, step=step, response=safe_response,
@@ -232,12 +309,14 @@ class Worker:
                     store.event(jid, 'tool_start', dict(step=step, id=call['id'], **safe_fn,
                                                        handler=handler, approval_id=decision.get('approval_id')))
                     tool_started = time.monotonic()
+                    context['executed'] = False
                     try:
                         check_cancel()
                         if decision['action'] == 'deny':
                             result = f'ERROR: {decision["reason"]}'
                         else:
-                            result = tools.execute(fn['name'], context['arguments'])
+                            context['executed'] = True
+                            result = tools.execute(fn['name'], context['arguments'], context.get('allowed_tables'))
                     except TOOL_ERRORS as exc:
                         result = f'ERROR: {exc}'
                     results.append(self.record_result(

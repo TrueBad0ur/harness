@@ -1,5 +1,6 @@
 import gzip
 import http.client
+import io
 import json
 import subprocess
 import tempfile
@@ -14,8 +15,7 @@ from harness import server as server_module
 from harness.agent import CATALOG, Tools, http_request_parts
 from harness.engine import Worker
 from harness.httpcommon import BoundedThreadingHTTPServer, host_allowed
-from harness.modules import default_module_config
-from harness.modules.firewall import FirewallModule
+from harness.model_connection import inspect_connection, validate_connection
 from harness.store import Store
 
 
@@ -57,12 +57,6 @@ class CurlTest(unittest.TestCase):
 
 
 class PrivateNetworkTest(unittest.TestCase):
-    def test_legacy_block_private_networks_key_is_dropped_on_validation(self):
-        legacy = default_module_config()['firewall'] | {'block_private_networks': False}
-        cleaned = FirewallModule.validate(legacy)
-        self.assertNotIn('block_private_networks', cleaned)
-        self.assertNotIn('block_private_networks', default_module_config()['firewall'])
-
     def test_non_global_dns_answer_always_fails_the_tool_call(self):
         with tempfile.TemporaryDirectory() as tmp, \
                 patch('harness.resolver.public_addresses', return_value=['10.0.0.5']):
@@ -114,6 +108,32 @@ class ThreadExhaustionTest(unittest.TestCase):
 
 
 class SessionPaginationTest(unittest.TestCase):
+    def test_global_pages_include_jobs_from_every_chat(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = Store(Path(tmp) / 'db')
+            profile_id = store.profiles()[0]['id']
+            first = store.create_session('agent', profile_id)
+            second = store.create_session('agent', profile_id)
+            ids = []
+            for session, prompt in [(first, 'first'), (second, 'second'), (first, 'third')]:
+                job = store.submit(session['id'], prompt)
+                store.event(job['id'], 'tool_start', {'handler': 'curl'})
+                store.event(job['id'], 'tool_metrics', {'handler': 'curl', 'seconds': 0.1})
+                store.cancel(job['id'])
+                ids.append(job['id'])
+
+            jobs, more = store.jobs_page(2)
+            self.assertEqual([job['id'] for job in jobs], ids[1:])
+            self.assertEqual({job['session_id'] for job in jobs}, {first['id'], second['id']})
+            self.assertTrue(more)
+            older, more = store.jobs_page(2, before=jobs[0]['id'])
+            self.assertEqual([job['id'] for job in older], ids[:1])
+            self.assertFalse(more)
+            self.assertTrue(all(job['events'] for job in jobs + older))
+            summary = store.log_summary()
+            self.assertEqual(summary['jobs'], 3)
+            self.assertEqual(summary['tool_calls'], 3)
+
     def test_pages_are_newest_first_windowed_and_carry_their_own_events_and_approvals(self):
         with tempfile.TemporaryDirectory() as tmp:
             store = Store(Path(tmp) / 'db')
@@ -135,7 +155,7 @@ class SessionPaginationTest(unittest.TestCase):
             oldest, more = store.session_page(session['id'], 2, before=older[0]['id'])
             self.assertEqual([job['id'] for job in oldest], ids[:1])
             self.assertFalse(more)
-            self.assertEqual([job['id'] for job in store.session_jobs(session['id'])], ids)
+            self.assertEqual([job['id'] for job in store.session_page(session['id'])[0]], ids)
             self.assertEqual(store.session_page('missing', 2), ([], False))
 
     def test_api_clamps_limit_and_reports_has_more(self):
@@ -163,6 +183,141 @@ class SessionPaginationTest(unittest.TestCase):
             self.assertEqual(len(get('?limit=0')[1]['jobs']), 1)
             self.assertEqual(len(get('')[1]['jobs']), 3)
             self.assertEqual(get('?limit=abc')[0], 400)
+
+            connection = http.client.HTTPConnection('127.0.0.1', server.server_port, timeout=5)
+            connection.request('GET', '/api/jobs?limit=2')
+            response = connection.getresponse()
+            global_page = json.loads(response.read())
+            self.assertEqual((response.status, len(global_page['jobs']), global_page['has_more']), (200, 2, True))
+            self.assertEqual(global_page['summary']['jobs'], 3)
+
+
+class ModelConnectionTest(unittest.TestCase):
+    FIRST = {'name': 'Bundled model', 'endpoint': 'http://model:8080/v1', 'model': 'local-agent'}
+    SECOND = {'name': 'Remote Qwen', 'endpoint': 'http://192.0.2.10:11434/v1', 'model': 'qwen3.5'}
+
+    def test_validation_normalizes_base_url_and_rejects_credentials_or_completion_path(self):
+        value = validate_connection({'name': ' Test ', 'endpoint': 'http://model:8080/v1/', 'model': ' qwen '})
+        self.assertEqual(value, {'name': 'Test', 'endpoint': 'http://model:8080/v1', 'model': 'qwen'})
+        for endpoint in ['model:8080/v1', 'http://user:pass@model/v1',
+                         'http://model/v1/chat/completions', 'file:///tmp/model']:
+            with self.subTest(endpoint=endpoint), self.assertRaises(ValueError):
+                validate_connection({'name': 'x', 'endpoint': endpoint, 'model': 'x'})
+
+    def test_discovery_uses_bearer_auth_without_returning_it(self):
+        response = io.BytesIO(b'{"data":[{"id":"qwen3.5"}]}')
+        with patch('urllib.request.urlopen', return_value=response) as urlopen:
+            result = inspect_connection(self.SECOND, 'test-token')
+        self.assertTrue(result['ready'])
+        self.assertNotIn('test-token', json.dumps(result))
+        self.assertEqual(urlopen.call_args.args[0].headers['Authorization'], 'Bearer test-token')
+
+    def test_store_persists_connection_and_snapshots_it_into_each_job(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'db'
+            store = Store(path, self.FIRST)
+            session = store.create_session('agent', store.profiles()[0]['id'])
+            first = store.submit(session['id'], 'first')
+            store.cancel(first['id'])
+            store.save_model_connection(self.SECOND)
+            second = store.submit(session['id'], 'second')
+            self.assertEqual(first['config']['model_connection'], self.FIRST)
+            self.assertEqual(second['config']['model_connection'], self.SECOND)
+            store.db.close()
+            self.assertEqual(Store(path, self.FIRST).model_connection(), self.SECOND)
+
+    def test_api_key_is_write_only_and_jobs_snapshot_only_a_credential_reference(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = Store(Path(tmp) / 'db', self.FIRST)
+            saved = store.save_model_connection(self.SECOND, api_key='test-secret')
+            self.assertNotIn('api_key', saved)
+            self.assertEqual(store.model_api_key(saved), 'test-secret')
+            session = store.create_session('agent', store.profiles()[0]['id'])
+            job = store.submit(session['id'], 'hello')
+            snapshot = job['config']['model_connection']
+            self.assertNotIn('api_key', snapshot)
+            self.assertRegex(snapshot['credential_id'], r'^[0-9a-f]{32}$')
+            self.assertNotIn('test-secret', json.dumps(job))
+
+    def test_saved_key_is_not_reused_for_a_different_endpoint(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = Store(Path(tmp) / 'db', self.FIRST)
+            first = store.save_model_connection(self.FIRST, api_key='first-secret')
+            changed = store.save_model_connection(self.SECOND)
+            self.assertNotIn('credential_id', changed)
+            self.assertIsNone(store.model_api_key(changed))
+            self.assertIsNone(store.model_api_key(first))
+
+    def test_replaced_credentials_survive_only_while_an_old_job_is_pending(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = Store(Path(tmp) / 'db', self.FIRST)
+            first = store.save_model_connection(self.FIRST, api_key='first-secret')
+            session = store.create_session('agent', store.profiles()[0]['id'])
+            job = store.submit(session['id'], 'queued with first key')
+            second = store.save_model_connection(self.SECOND, api_key='second-secret')
+            self.assertEqual(store.db.execute('SELECT count(*) FROM model_credentials').fetchone()[0], 2)
+            self.assertEqual(store.model_api_key(first), 'first-secret')
+            store.cancel(job['id'])
+            self.assertEqual(store.db.execute('SELECT count(*) FROM model_credentials').fetchone()[0], 1)
+            self.assertIsNone(store.model_api_key(first))
+            self.assertEqual(store.model_api_key(second), 'second-secret')
+
+    @patch.object(server_module, 'MODEL_HOSTS', {'model', 'localhost', '127.0.0.1', '192.0.2.10'})
+    def test_api_returns_tests_and_saves_connection(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = Store(Path(tmp) / 'db', self.FIRST)
+            server = ThreadingHTTPServer(('127.0.0.1', 0), server_module.Handler)
+            server.store = store
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            self.addCleanup(server.server_close)
+            self.addCleanup(server.shutdown)
+
+            def request(method, path, body=None):
+                connection = http.client.HTTPConnection('127.0.0.1', server.server_port, timeout=5)
+                payload = json.dumps(body).encode() if body is not None else None
+                connection.request(method, path, payload, {'Content-Type': 'application/json'})
+                response = connection.getresponse()
+                return response.status, json.loads(response.read())
+
+            status = {'ready': True, 'latency_ms': 12, 'available_models': ['qwen3.5'], 'error': ''}
+            with patch('harness.server.inspect_connection', return_value=status) as inspect:
+                code, current = request('GET', '/api/model')
+                self.assertEqual((code, current['endpoint'], current['model']), (200, self.FIRST['endpoint'], 'local-agent'))
+                self.assertFalse(current['api_key_set'])
+                candidate = {**self.SECOND, 'api_key': 'test-secret', 'clear_api_key': False}
+                code, tested = request('POST', '/api/model/test', candidate)
+                self.assertEqual((code, tested['ready'], tested['endpoint']), (200, True, self.SECOND['endpoint']))
+                self.assertNotIn('api_key', tested)
+                self.assertEqual(inspect.call_args.args[1], 'test-secret')
+                code, saved = request('POST', '/api/model', candidate)
+                self.assertTrue(saved['api_key_set'])
+                self.assertNotIn('api_key', saved)
+                internal = store.model_connection()
+                self.assertEqual({key: internal[key] for key in self.SECOND}, self.SECOND)
+                self.assertEqual(store.model_api_key(internal), 'test-secret')
+                code, kept = request('POST', '/api/model', {**self.SECOND, 'api_key': '', 'clear_api_key': False})
+                self.assertTrue(kept['api_key_set'])
+                code, cleared = request('POST', '/api/model', {**self.SECOND, 'api_key': '', 'clear_api_key': True})
+                self.assertFalse(cleared['api_key_set'])
+
+    @patch.object(server_module, 'MODEL_HOSTS', {'model', 'localhost', '127.0.0.1', '192.0.2.10'})
+    def test_model_test_does_not_send_a_saved_key_to_a_changed_endpoint(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = Store(Path(tmp) / 'db', self.FIRST)
+            store.save_model_connection(self.FIRST, api_key='saved-secret')
+            server = ThreadingHTTPServer(('127.0.0.1', 0), server_module.Handler)
+            server.store = store
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            self.addCleanup(server.server_close)
+            self.addCleanup(server.shutdown)
+            body = json.dumps({**self.SECOND, 'api_key': '', 'clear_api_key': False}).encode()
+            with patch('harness.server.inspect_connection', return_value={'ready': False}) as inspect:
+                connection = http.client.HTTPConnection('127.0.0.1', server.server_port, timeout=5)
+                connection.request('POST', '/api/model/test', body, {'Content-Type': 'application/json'})
+                response = connection.getresponse()
+                self.assertEqual(response.status, 200)
+                response.read()
+            self.assertIsNone(inspect.call_args.args[1])
 
 
 class ApiRobustnessTest(unittest.TestCase):
@@ -192,6 +347,12 @@ class ApiRobustnessTest(unittest.TestCase):
                            ('/api/approvals/1', {'decision': {'a': 1}})]:
             with self.subTest(path=path, body=body):
                 self.assertEqual(self.call('POST', path, body)[0], 400)
+
+    def test_profile_ids_cannot_escape_the_profile_route(self):
+        config = self.store.profiles()[0]['config']
+        for profile_id in ['../sessions/victim', 'a/b', '.', '%2e%2e']:
+            with self.subTest(profile_id=profile_id), self.assertRaisesRegex(ValueError, 'Profile id'):
+                self.store.save_profile(config, profile_id)
 
     def test_unexpected_exceptions_become_a_generic_500(self):
         with patch.object(Store, 'profiles', side_effect=RuntimeError('boom /secret/path')), \
@@ -315,6 +476,23 @@ class ProfileLimitTest(unittest.TestCase):
                 store.save_profile(config)
             self.assertEqual(len(store.profiles()), 41)
 
+    def test_old_profiles_gain_new_module_fields_on_open(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'db'
+            store = Store(path)
+            profile = store.profiles()[0]
+            del profile['config']['modules']['firewall']['filter_user_input']
+            profile['config']['modules']['firewall']['block_private_networks'] = True
+            del profile['config']['modules']['input_gate']
+            store.db.execute('UPDATE profiles SET config=? WHERE id=?',
+                             (json.dumps(profile['config']), profile['id']))
+            store.db.commit()
+            store.db.close()
+            migrated = Store(path).profiles()[0]['config']['modules']
+            self.assertIn('input_gate', migrated)
+            self.assertFalse(migrated['firewall']['filter_user_input'])
+            self.assertNotIn('block_private_networks', migrated['firewall'])
+
 
 class DispatchTest(unittest.TestCase):
     def test_every_catalog_operation_has_an_implementation(self):
@@ -335,10 +513,12 @@ class ApprovalRuleTest(unittest.TestCase):
 class FakeModelWorkerTest(unittest.TestCase):
     """Drives Worker.process with a scripted model; no llama.cpp is needed."""
 
-    def run_job(self, replies, tools):
+    def run_job(self, replies, tools, setup=None):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / 'workspace').mkdir()
+            if setup:
+                setup(root / 'workspace')
             store = Store(root / 'db')
             profile = store.profiles()[0]
             profile['config']['tools'] = tools
@@ -385,6 +565,15 @@ class FakeModelWorkerTest(unittest.TestCase):
             [definition('run_script')])
         self.assertEqual(status, 'waiting_approval')
         self.assertNotIn('error', kinds)
+
+    def test_oversized_script_is_a_tool_error_not_a_failed_job(self):
+        status, _, results = self.run_job(
+            [self.call('run_script', json.dumps({'path': 'huge.sh', 'arguments': ''})),
+             {'role': 'assistant', 'content': 'done'}],
+            [definition('run_script')],
+            lambda workspace: (workspace / 'huge.sh').write_bytes(b'x' * (1024 * 1024 + 1)))
+        self.assertEqual(status, 'complete')
+        self.assertIn('limited to 1 MiB', results[0])
 
 
 class ToolCountTest(unittest.TestCase):

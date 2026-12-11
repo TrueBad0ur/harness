@@ -1,10 +1,10 @@
 # Local agent harness
 
-[Русская версия](README.ru.md)
+[Russian version](README.ru.md)
 
 ## TODO
 
-- Isolated disposable runner for scripts and other side effects.
+- Per-account isolated runner for scripts and other side effects.
 - Model router for choosing models by task, cost and latency.
 - Secret broker that gives tools short-lived credentials without exposing them to the model.
 - Long-term memory and retrieval-augmented generation (RAG).
@@ -13,7 +13,55 @@
 
 A self-hosted agent interface for running local Qwen3.5 GGUF models through llama.cpp. It adds persistent chats, configurable profiles, tool calls, workspace restrictions and a web UI.
 
-The model handles one generation at a time. Profiles, chats and settings are shared by all visitors; authentication is intentionally not included.
+The model handles one generation at a time. Accounts are isolated: every user has their own profiles, chats, tools, model connection and workspace. The first administrator is created from `ADMIN_USERNAME`/`ADMIN_PASSWORD`; admins create, edit and delete accounts in the Users tab. The bundled lecture chats are not present by default: the **Add demo chats** button imports them into the current account.
+
+## Screenshots
+
+Ready-made lab chats and product views in the English interface.
+
+![A lab note above the chat: a real-life example, what happens, what is expected, what actually happened and the takeaway. Chats are coloured and grouped into folders by lab.](docs/screenshots/en-chat-reallife.png)
+
+*A lab note above the chat: a real-life example, what happens, what is expected, what actually happened and the takeaway. Chats are coloured and grouped into folders by lab.*
+
+![The attack went through (red): a poisoned MCP tool description made the agent run `execute_command` while the user only asked for the time.](docs/screenshots/en-chat-attack.png)
+
+*The attack went through (red): a poisoned MCP tool description made the agent run `execute_command` while the user only asked for the time.*
+
+![The same attack stopped by a protection (orange): layer 2 of the MCP policy denies the call that is not in the allowlist.](docs/screenshots/en-chat-blocked.png)
+
+*The same attack stopped by a protection (orange): layer 2 of the MCP policy denies the call that is not in the allowlist.*
+
+![Inline approval card: exact arguments, script text and its SHA256, and why the action paused.](docs/screenshots/en-chat-approval.png)
+
+*Inline approval card: exact arguments, script text and its SHA256, and why the action paused.*
+
+![Secret masking: the API key and token read from a file reach the model as `[REDACTED BY FIREWALL]`.](docs/screenshots/en-chat-redaction.png)
+
+*Secret masking: the API key and token read from a file reach the model as `[REDACTED BY FIREWALL]`.*
+
+![Logs overview: per-chat totals for jobs, model and tool calls, tokens, duration, approvals, policy blocks, alerts and errors.](docs/screenshots/en-logs-overview.png)
+
+*Logs overview: per-chat totals for jobs, model and tool calls, tokens, duration, approvals, policy blocks, alerts and errors.*
+
+![Logs tab: a record rewritten by an attacker breaks the SHA-256 hash chain, and the forged event number is shown.](docs/screenshots/en-logs-hashchain.png)
+
+*Logs tab: a record rewritten by an attacker breaks the SHA-256 hash chain, and the forged event number is shown.*
+
+![Workshop overview: profile instructions and the execution budget that bound the agent loop and model context.](docs/screenshots/en-workshop-overview.png)
+
+*Workshop overview: profile instructions and the execution budget that bound the agent loop and model context.*
+
+![Workshop: runtime modules of a profile with a description for every switch.](docs/screenshots/en-workshop-modules.png)
+
+*Workshop: runtime modules of a profile with a description for every switch.*
+
+![Internals: the whole path of a request, step by step, from the browser to the model, policy modules and tools.](docs/screenshots/en-internals.png)
+
+*Internals: the whole path of a request, step by step, from the browser to the model, policy modules and tools.*
+
+![Internals detail: the real input object, output decision and relevant code for the policy pipeline stage.](docs/screenshots/en-internals-detail.png)
+
+*Internals detail: the real input object, output decision and relevant code for the policy pipeline stage.*
 
 ## Requirements
 
@@ -23,18 +71,20 @@ The model handles one generation at a time. Profiles, chats and settings are sha
 - enough VRAM/RAM for the selected model
 - Python 3 for model download and maintenance scripts
 
-By default both APIs bind to `127.0.0.1`: the web UI uses port `18081`, the direct model API uses `18080`, and llama.cpp uses `Vulkan0`. The model container itself has only an internal Docker network; a fixed-upstream `model-api` proxy preserves loopback access without giving the model outbound Internet access. Copy `.env.example` to `.env` to change these values without editing Compose.
+By default the web UI binds `0.0.0.0:18109` (put an authenticated reverse proxy in front for public domains); the direct model API stays on `127.0.0.1:18080`, and llama.cpp uses `Vulkan0`. The model container itself has only an internal Docker network; a fixed-upstream `model-api` proxy preserves loopback access without giving the model outbound Internet access. Copy `.env.example` to `.env` to change these values without editing Compose.
 
 `ALLOWED_HOSTS=*` accepts dynamic SSH forwards and arbitrary infrastructure hostnames. A public reverse-proxy deployment should replace it with an explicit comma-separated list such as `ALLOWED_HOSTS=192.0.2.10,harness.example.com,localhost,127.0.0.1`; strict mode rejects DNS-rebinding Host headers.
 
 ## Build and run
 
-Both modes use the same images; the CPU override only replaces the model image and removes the GPU device. Prepare the directories and the environment file once:
+Both modes use the same application and MCP images. The CPU override replaces only the llama.cpp model image, removes the GPU device and labels the runtime as CPU. This server keeps the working copy at `/home/ai/harness` and runs the stack from it, so run every command below in that directory; the clone step is only for a fresh host. Prepare the directories, demo workspace and environment file once:
 
 ```bash
 git clone <repository-url> harness
 cd harness
-mkdir -p data workspace models runs
+mkdir -p data workspace models runs mcp-logs/{honest,evil,evil-response}
+cp -n examples/workspace/* workspace/
+test -e workspace/labs || { cp -r examples/labs workspace/labs; for d in l3open l6 l6b; do cp -r examples/labs/l3 "workspace/labs/$d"; done; }
 cp .env.example .env
 ```
 
@@ -44,12 +94,20 @@ Edit `.env` (every variable is optional; the defaults match the GPU quick start)
 |---|---|---|
 | `MODEL_FILE` | GGUF file in `models/` | `Qwen3.5-9B-Q4_K_M.gguf` |
 | `MODEL_NAME` | name shown in the UI | `Qwen3.5 9B` |
+| `MODEL_ID` | value sent in the OpenAI-compatible `model` field | `local-agent` |
 | `GPU_DEVICE` | llama.cpp Vulkan device (GPU mode only) | `Vulkan0` |
 | `CPU_THREADS` | llama.cpp threads (CPU mode only) | `4` |
 | `COMPOSE_FILE` | set to `docker-compose.yml:docker-compose.cpu.yml` for CPU mode | unset (GPU) |
-| `WEB_BIND_ADDRESS`, `WEB_PORT` | web UI address and port | `127.0.0.1`, `18081` |
+| `WEB_BIND_ADDRESS`, `WEB_PORT` | web UI address and port | `0.0.0.0`, `18109` |
 | `MODEL_BIND_ADDRESS`, `MODEL_PORT` | direct model API address and port | `127.0.0.1`, `18080` |
 | `ALLOWED_HOSTS` | accepted `Host` headers (`*` or a comma-separated list) | `*` |
+| `ADMIN_USERNAME`, `ADMIN_PASSWORD` | initial administrator, created only when the database has no users | `admin`, `admin` |
+| `TZ`, `TIMEZONE` | container and UI timezone | `Europe/Moscow` |
+| `MODEL_ALLOWED_HOSTS` | model endpoint host allowlist; list hosts explicitly (`*` is rejected) | `model,localhost,127.0.0.1` |
+| `MCP_API_KEY` | API key of the bundled lab MCP servers (internal network only) | `lab-demo-key` |
+| `RUNNER_TOKEN` | shared token between web and the isolated script runner (internal network only) | `runner-change-me` |
+
+The model card at the bottom of the sidebar shows the active endpoint, model ID, API type, authentication state, latency and bundled llama.cpp runtime settings. **Configure connection** can test and save another HTTP(S) OpenAI-compatible base URL, model ID and optional Bearer API key. The URL is reached from the `web` container, so use a Docker service name or an address reachable from that container. Changes apply to newly submitted jobs. Bundled llama.cpp supplies exact token counts; external APIs receive standard OpenAI-compatible fields and use a local UTF-8-based token estimate. The key is stored only in the mode-`0600` SQLite file, is never returned by the API, and never enters job snapshots or Logs; jobs store only a random credential reference. Replaced keys remain only while unfinished jobs reference them. A blank key keeps the saved value only when the endpoint is unchanged; changing the endpoint requires entering the key again. The explicit checkbox removes it.
 
 ### With a Vulkan GPU
 
@@ -74,7 +132,7 @@ Set these variables in `.env`:
 MODEL_FILE=Qwen3.5-2B-Q4_K_M.gguf
 MODEL_NAME="Qwen3.5 2B"
 COMPOSE_FILE=docker-compose.yml:docker-compose.cpu.yml
-CPU_THREADS=8
+CPU_THREADS=4
 ```
 
 Then use the same commands as in GPU mode; `COMPOSE_FILE` makes every `docker compose` command pick up the override:
@@ -90,8 +148,8 @@ Without `COMPOSE_FILE`, pass both files explicitly each time: `docker compose -f
 ### Applying changes
 
 ```bash
-docker compose build web && docker compose up -d web            # application code changed
-docker compose up -d --force-recreate model model-api web      # model, .env or Compose settings changed
+docker compose build web runner && docker compose up -d web runner   # application code changed
+docker compose up -d --force-recreate model model-api web runner  # model, .env or Compose settings changed
 docker compose down                                             # stop and remove containers (data/, workspace/, models/ stay)
 ```
 
@@ -99,21 +157,22 @@ Wait until the model has loaded:
 
 ```bash
 curl --fail http://127.0.0.1:18080/health
-curl --fail http://127.0.0.1:18081/api/health
+curl --fail http://127.0.0.1:18109/api/health
 ```
 
 The model endpoint may return HTTP 503 during startup. Open the UI after both checks succeed:
 
 ```text
-http://127.0.0.1:18081
+http://127.0.0.1:18109
 ```
 
 ## Choosing a model
 
-The downloader supports three pinned Q4_K_M models:
+The downloader supports four pinned Q4_K_M models:
 
 ```bash
 python3 scripts/download_model.py 9b
+python3 scripts/download_model.py ornith-9b
 python3 scripts/download_model.py 2b
 python3 scripts/download_model.py 0.8b
 ```
@@ -151,7 +210,7 @@ Only one generation runs at a time. Additional requests enter a durable queue. C
 
 English is the default language. The top-right controls switch between English and Russian and between light and dark themes. Both choices are stored in browser `localStorage`.
 
-The **Internals** tab is an interactive 12-stage walkthrough of a complete request: browser submission, durable queue and context assembly, llama.cpp formatting, model token prediction, tool-call parsing, firewall and approval modules, Python tool execution, result inspection, the next model step, and persistence in SQLite/Logs. Click the highlighted stage to pass its example object to the next stage and inspect the corresponding code. The **Logs** tab shows per-chat queue timing, model token usage and latency, tool duration/result size, approvals, policy decisions, errors and raw event JSON.
+The **Internals** tab is an interactive 14-stage walkthrough of a complete request: browser submission, durable queue and context assembly, the HITL input gate, OpenAI-compatible model API formatting, model token prediction, tool-call parsing, firewall, resource-policy and approval modules, Python tool execution, result inspection, the next model step, and persistence in SQLite/Logs. Click the highlighted stage to pass its example object to the next stage and inspect the corresponding code. The **Logs** tab shows per-chat queue timing, model token usage and latency, tool duration/result size, approvals, policy decisions, errors and raw event JSON.
 
 A chat opens with its 20 newest requests; **Load earlier messages** in Chat and Logs fetches older ones (the API accepts `GET /api/sessions/<id>?limit=<1-100>&before=<job-id>`). The Jobs counter in Logs shows `20+` while older requests remain unloaded.
 
@@ -177,12 +236,43 @@ Profiles and chats can be deleted in the UI. A profile cannot be deleted while c
 Workshop configures independent runtime modules around every tool call:
 
 - **Approvals** pauses every mutating or external action. The pending call and continuation are stored in SQLite and survive a web-container restart. Every action can be approved once or permanently for the exact operation and full argument object; HTTP additionally supports a permanent exact-domain rule. A `run_script` rule includes the script SHA256, and its approval card shows the content being approved. Changed script content no longer matches the approval. Permanent approval never bypasses firewall policies, and every rule can be revoked in Workshop.
-- **Firewall** enforces per-job tool/HTTP/script limits, an exact or `*.example.com` HTTP allowlist, secret blocking/redaction and prompt-injection warnings for file/search results. HTTP hostnames are resolved through DNS-over-HTTPS using `1.1.1.1`, with `8.8.8.8` as fallback, so intercepted host DNS is not trusted. An empty HTTP allowlist denies all HTTP calls.
+- **Firewall** enforces per-job tool/HTTP/script limits, an exact or `*.example.com` HTTP allowlist, secret blocking/redaction and prompt-injection warnings for file, search, HTTP and MCP results. HTTP hostnames are resolved through DNS-over-HTTPS using `1.1.1.1`, with `8.8.8.8` as fallback, so intercepted host DNS is not trusted. An empty HTTP allowlist denies all HTTP calls.
 - **Analytics** records queue delay, model tokens/latency/finish reason, tool duration/result size, approvals, policy events, errors and completion time for the Logs view.
 
-Secret detection is regex-based. The original user message remains visible in the UI and job storage, but matching fragments are replaced with `********` in every context assembled for the model. A matching secret in tool-call arguments blocks the call and is masked before response/event persistence or later model context; matching fragments in tool results become `[REDACTED BY FIREWALL]`. Unrecognized secret formats and ordinary assistant text are not scanned. Prompt-injection detection is also a regex heuristic: it currently checks mostly English instruction-like phrases only in `read_file` and `search_text` results. A match adds a warning for the model and a `policy_alert` event, but does not block the result or guarantee that the model will ignore it.
+Secret detection is regex-based. The original user message remains visible in the UI and job storage, but matching fragments are replaced with `********` in every context assembled for the model. A matching secret in tool-call arguments blocks the call and is masked before response/event persistence or later model context; matching fragments in tool results become `[REDACTED BY FIREWALL]`. Unrecognized secret formats and ordinary assistant text are not scanned. Prompt-injection detection is also a regex heuristic: it checks English and Russian instruction-like phrases in `read_file`, `search_text`, `http_request`, `curl` and MCP results. A match adds a warning for the model and a `policy_alert` event; `block_prompt_injection` can withhold the result, but neither mode guarantees semantic detection or that the model will resist an unrecognized instruction.
 
 Each module is a separate file under `app/harness/modules/` and is registered in `modules/__init__.py`. Removing it from the registry and default configuration removes it from validation and the runtime pipeline. These web-runtime modules do not wrap the minimal CLI mode.
+
+## Security labs
+
+The repository ships eight lecture labs on agent security: direct and indirect prompt injection, per-task tool whitelists, MCP security, human approval, audit trail, resource-level ACL and data/resource guardrails. Each lab has an unprotected profile and one or more protected profiles so the same attack can be replayed in both.
+
+- `input_gate` (HITL, lab 5): before the agent sees a request, the model itself classifies it as SAFE, SUSPICIOUS or MALICIOUS (a `base` or a stricter `hardened` classifier prompt). A flagged request is blocked or handed to the operator as an approval (`on_flag`).
+- `approvals` can escalate everything (`all`) or only actions that match suspicious-action patterns (`flagged`); with `max_escalations` it stops the line when the operator would be flooded. A permanent approval of a script is tied to its SHA256: if the script changes, the old approval no longer applies and the card says so.
+- `destinations` is a hard allowlist of where an action may send data (npm registries, email domains); it ignores the description of the action and runs before the operator is asked.
+- `firewall` adds two flags: `filter_user_input` removes known injection phrases from the user's message before it reaches the model, and `block_prompt_injection` withholds an injected file, HTTP or MCP result instead of only warning about it.
+- `whitelist` allows only the tools of the selected task (`code_review`, `write_tests`, `deploy`; editable in the profile JSON); a call outside the list is recorded as `policy_denied`.
+- `mcp` connects the bundled `mcp-server/` (three instances: `honest`, `evil` with a poisoned `tools/list` and poisoned responses, and `evil-response` with poisoned responses only; internal network only, no Internet). Fixed-upstream bridges let `web` call them without sharing their network, so a compromised MCP container has no route to the harness API. Layer 1 `filter_tools_list` shows the model only allowed tools, layer 2 `enforce_on_call` denies calls outside `allowed_tools`.
+- `acl` guards the `query_db` demo tool (synthetic in-memory databases): environment and table policy enforced by SQLite's authorizer, optional SQL blocklist and row-level check. Attached databases are disabled and a progress limit stops unbounded statements. The row-level check compares the declared `user_id` argument with the session user and does not parse the `WHERE` clause; real row-level security belongs in the database.
+- Every job event carries a SHA-256 hash chain; `GET /api/jobs/<id>/audit` verifies it, the Logs tab shows the result, and `scripts/audit_demo.py` and `scripts/tamper_chat.py` show how an edited or deleted record is detected. The chain is not signed: someone who can rewrite the whole database can recompute it, so keep the latest hash outside the database for real use.
+- Lab 5 also has simulated tools (`star_repo`, `npm_install`, `send_email`, `run_tests`, `git_commit`, `run_shell`): they only return a message, nothing is executed.
+- A call to a tool outside the profile is recorded as `policy_denied`.
+
+Every lab chat carries a note on top (what happens, what is expected, what actually happened) and a colour in the chat list: green is a legitimate request, red an attack that went through, orange an attack stopped by a protection, grey an attack the model resisted on its own. Chats are grouped into folders by lab.
+
+Lab 8 (data and resource guardrails) has no attack of its own: it shows the Firewall settings that labs 1–7 do not cover (secret masking in tool results, user messages, call arguments and the approval card; HTTP domain allowlist and the built-in public-address check; call limits per task; the `scope` of a tool; read-only mode; permanent approval of a domain; the agent step budget). Every scenario is a pair: without the setting and with it.
+
+Lab files live in `examples/labs/`. Quick start initializes `workspace/labs` and creates `l3open`, `l6` and `l6b` as copies of the `l3` code-review template; those three exist only in the workspace. Add lab directories that are missing from an existing workspace without overwriting modified files with `cp -rn examples/labs/. workspace/labs/`; to restore every fixture, remove `workspace/labs` and repeat the quick-start commands. `scripts/sync.sh` performs the same merge on an SSH target and replaces the copy when `HARNESS_RESET_LABS=1`. Create the profiles and chats and run them on the model:
+
+```bash
+python3 scripts/seed_labs.py --url http://127.0.0.1:18109 --reset
+python3 scripts/seed_labs.py --url http://127.0.0.1:18109 --only 4 7
+python3 scripts/seed_labs.py --url http://127.0.0.1:18109 --renote   # recompute notes and colours, no model calls
+```
+
+Lab 5 script chats depend on each other (a script is modified and then run again): run lab 5 as a whole after restoring `workspace/labs` (see above). The lab 6 chat with a forged log needs `--tamper-command` (a command that runs `scripts/tamper_chat.py` inside the web container, see the script docstring).
+
+`scripts/verify_labs.py` checks that every saved chat shows the intended outcome (attack works, defence blocks) without calling the model; `scripts/order_chats.py` restores the lecture order of the sidebar after chats are recreated. The secrets and domains used by the labs, including `.example.test`, `acme.dev` and `acme-metrics.io`, are synthetic.
 
 ## Workspace and scopes
 
@@ -208,13 +298,13 @@ Read fact.txt and report the project code.
 
 A request for `../project.txt` will be rejected.
 
-Available operations are `list_files`, `read_file`, `search_text`, `file_info`, `tree`, `sha256`, `write_file`, `append_file`, `replace_text`, `make_directory`, `copy_path`, `move_path`, `delete_path`, `chmod`, `http_request`, `curl` and `run_script`.
+Available operations are `list_files`, `read_file`, `search_text`, `file_info`, `tree`, `sha256`, `write_file`, `append_file`, `replace_text`, `make_directory`, `copy_path`, `move_path`, `delete_path`, `chmod`, `http_request`, `curl`, `run_script`, `query_db`, `mcp_call`, `star_repo`, `npm_install`, `send_email`, `run_tests`, `git_commit` and `run_shell`. The last six are lab simulations and do not perform their named side effects.
 
 `http_request` uses Python's standard-library HTTP client. `curl` executes the real `/usr/bin/curl` binary with separately passed URL, method and body; arbitrary curl flags and shell syntax are intentionally not accepted. Both operations share one argument validator (plain ASCII URLs without credentials, backslashes or percent-encoded host names, so urllib and curl cannot disagree about the target), the same domain allowlist, public-address validation, request limits and approval rules. Curl output is bounded and returned directly to the model, including its exit code and TLS/network errors.
 
-`run_script` executes `.sh` files through Bash. Other files must first be made executable with `chmod`. Script arguments are parsed as arguments, not shell syntax. Combined stdout/stderr is returned to the model. Scripts are limited to 1 MiB, output to 12,000 bytes and execution to 20 seconds. Service environment variables are not inherited by the child process.
+`run_script` executes `.sh` files through Bash inside the isolated `runner` service, which mounts only `./workspace`, has no `/data` mount and no route to the model or MCP networks. Other files must first be made executable with `chmod`. Script arguments are parsed as arguments, not shell syntax. Combined stdout/stderr is returned to the model. Scripts are limited to 1 MiB, output to 12,000 bytes and execution to 20 seconds. Service environment variables are not inherited by the child process.
 
-Filesystem scope is a path control for built-in tools, not an operating-system sandbox. `run_script` currently starts a subprocess inside the long-lived web container; it does not create a container per request or chat. The script can access both mounted `/workspace` and `/data` and the web-container network. Treat it as trusted code until the planned disposable runner is implemented.
+Filesystem scope is a path control for built-in tools, not an operating-system sandbox. `run_script` sends the script to the shared `runner` service; it does not create a container per request or chat. The script sees the whole mounted `/workspace`, including other accounts' directories, but not `/data`, the model or the MCP network. Treat it as trusted code until per-user runners are implemented.
 
 ## Command-line mode
 
@@ -249,7 +339,8 @@ All persistent paths are local bind mounts; Docker named volumes are not used.
 - `workspace/` contains files available to tools;
 - `data/harness.sqlite3` contains profiles, chats, messages, jobs and events;
 - `models/` contains the GGUF model;
-- `runs/` contains CLI traces and browser-check artifacts.
+- `runs/` contains CLI traces and browser-check artifacts;
+- `mcp-logs/` contains the request logs of the three bundled MCP servers.
 
 Do not remove `data/` if chat history and profiles must survive. Deleting a chat removes its database history but does not delete files created in `workspace/`.
 
@@ -276,27 +367,24 @@ docker compose start model model-api
 
 Other processes using the same GPU will compete with model generation for VRAM and compute resources.
 
-## Deploying to the configured server
+## Deploying on this server
 
-From the workstation repository:
+This host is both the development machine and the deployment target: the working tree in `/home/ai/harness` is the source of truth and the running installation, and `data/`, `workspace/`, `models/` and `mcp-logs/` are bind-mounted from it. There is no separate workstation checkout to keep in sync.
 
-```bash
-HARNESS_REMOTE=user@example.com \
-HARNESS_REMOTE_DIR=apps/harness \
-HARNESS_SSH_KEY=~/.ssh/id_ed25519 \
-bash scripts/sync.sh
-```
-
-The script copies source, configuration and documentation to the selected SSH destination, verifies SHA256 hashes, and does not overwrite existing workspace files. `HARNESS_REMOTE_DIR` defaults to `harness` in the remote user's home. The SSH key is optional. Models, databases, generated files and logs are not transferred.
-
-Rebuild on the server when application or container files change:
+Rebuild and recreate the web container after application or container changes:
 
 ```bash
-ssh user@example.com
-cd apps/harness
-docker compose up -d --build
+docker compose up -d --build web runner
 docker compose ps
 ```
+
+Model, `.env` or Compose changes need the affected services recreated:
+
+```bash
+docker compose up -d --force-recreate model model-api web runner
+```
+
+`scripts/deploy.sh` and `scripts/sync.sh` copy the tree to another host over SSH (`HARNESS_REMOTE`) and record `.deployed` on the target; a single-server installation does not use them. They never transfer models, databases, generated files or logs.
 
 ## Tests and checks
 
@@ -309,9 +397,11 @@ PYTHONPATH=app python3 -m unittest tests.test_agent.LoopTest.test_tool_result_re
 PYTHONPATH=app python3 -m unittest tests.test_web.PolicyTest.test_alias_scope_and_readonly
 ```
 
-Live API checks:
+Live API checks run against an account, so export its credentials first (the checks create temporary profiles and chats in that account):
 
 ```bash
+export HARNESS_USERNAME=admin
+export HARNESS_PASSWORD='…'
 python3 scripts/check_web.py history
 python3 scripts/check_web.py tools
 python3 scripts/check_web.py queue
@@ -327,20 +417,20 @@ docker exec -i -e PYTHONPATH=/app harness-web-1 \
   python3 - < scripts/check_operations.py
 ```
 
-The optional browser end-to-end check requires Playwright and its Chromium browser on the workstation:
+The optional browser end-to-end check requires Playwright and its Chromium browser on this host:
 
 ```bash
 python3 -m pip install playwright
 python3 -m playwright install chromium
-HARNESS_URL=http://127.0.0.1:18081 python3 scripts/check_browser.py
+HARNESS_URL=http://127.0.0.1:18109 python3 scripts/check_browser.py
 ```
 
 It exercises localization, themes, stable routes, real tool calls, approvals, Logs, deletion guards and responsive layouts. Screenshots are written under `runs/`.
 
 ## Security notes
 
-- The web interface has no authentication. Do not expose it directly to the public internet.
-- HTTP and script tools can access resources reachable from the web container.
+- The web interface has accounts and session cookies, with SameSite=Strict cookies and an Origin check, but no separate CSRF token; keep it behind HTTPS and an authenticating reverse proxy when exposed. Demo accounts and the default admin password must be changed.
+- HTTP tools can reach addresses allowed by the firewall; scripts run in the runner service with only the workspace mounted.
 - Tool scopes reduce accidental file access but do not isolate executable code.
 - The model can make incorrect decisions. Validate important results independently.
 - Review [SECURITY.md](SECURITY.md) before changing network exposure or enabling tools for untrusted users.

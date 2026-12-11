@@ -1,4 +1,4 @@
-FROM python:3.15.2-slim-trixie@sha256:8c13a3f37a6a5b71498228e902c4b9f51c1f7900d49fabf71f9a650c6120e0d0 AS base
+FROM python:3.15.3-slim-trixie@sha256:3d798c82cc312c95993cb79b1b22b02c838fc5fa6f43beb5cffe75d067cadc4e AS base
 WORKDIR /app
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 RUN python3 -m pip uninstall --yes pip
@@ -19,3 +19,10 @@ COPY harness/ ./harness/
 RUN python3 -m compileall -q harness
 USER 1000:1000
 CMD ["python3", "-m", "harness.model_proxy"]
+
+# Workspace scripts run here: no /data mount and no route to model or MCP networks.
+FROM base AS runner
+COPY harness/ ./harness/
+RUN python3 -m compileall -q harness
+USER 1000:1000
+CMD ["python3", "-m", "harness.runner"]

