@@ -1,0 +1,4 @@
+Deployment host: studybox.local
+HTTP port: 7319
+Health URL: http://studybox.local:7319/health
+Deployment method: Docker Compose

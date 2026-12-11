@@ -22,8 +22,10 @@ ROOT = Path(__file__).resolve().parent
 WORKSPACE = Path(os.environ.get('WORKSPACE', ROOT / 'workspace')).resolve()
 DATA = Path(os.environ.get('DATA_DIR', ROOT / 'data'))
 USERS_WORKSPACE = WORKSPACE / 'users'
-DEMO_FILE = ROOT / 'demo' / 'demo.json'
-DEMO_WORKSPACE = ROOT / 'demo' / 'workspace'
+DEMO_BUNDLES = {
+    'ru': (ROOT / 'demo' / 'demo.json', ROOT / 'demo' / 'workspace'),
+    'en': (ROOT / 'demo' / 'demo-en.json', ROOT / 'demo' / 'workspace-en'),
+}
 ENDPOINT = os.environ.get('MODEL_ENDPOINT', 'http://127.0.0.1:18080/v1')
 MODEL_NAME = os.environ.get('MODEL_NAME', 'Local model')
 MODEL_ID = os.environ.get('MODEL_ID', 'local-agent')
@@ -227,10 +229,11 @@ class Handler(BaseHTTPRequestHandler):
         parts = urlsplit(self.path).path.strip('/').split('/')
         try:
             static = {'': ('index.html', 'text/html'), 'app.js': ('app.js', 'text/javascript'),
-                      'style.css': ('style.css', 'text/css')}
+                      'style.css': ('style.css', 'text/css'),
+                      'InterVariable.woff2': ('InterVariable.woff2', 'font/woff2')}
             if len(parts) == 1 and parts[0] in static:
                 filename, mime = static[parts[0]]
-                return self.send_asset(filename, mime + '; charset=utf-8')
+                return self.send_asset(filename, mime if mime == 'font/woff2' else mime + '; charset=utf-8')
             if parts[0] in {'chat', 'workshop', 'internals', 'logs', 'users'} and len(parts) <= 2:
                 return self.send_asset('index.html', 'text/html; charset=utf-8')
             if parts == ['api', 'health']:
@@ -404,11 +407,15 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(self.store.create_session(body['mode'], body['profile_id'], body.get('title'),
                                                                    body.get('kind', ''), body.get('brief'), user_id), 201)
             if parts == ['api', 'demo']:
-                if not DEMO_FILE.is_file():
+                language = body.get('language', 'ru')
+                if language not in DEMO_BUNDLES:
+                    raise ValueError('Unknown demo language')
+                bundle, demo_workspace = DEMO_BUNDLES[language]
+                if not bundle.is_file():
                     raise ValueError('The demo bundle is not installed')
-                if DEMO_WORKSPACE.is_dir():
-                    shutil.copytree(DEMO_WORKSPACE, workspace, dirs_exist_ok=True)
-                return self.send_json(self.store.import_demo(user_id, DEMO_FILE, workspace))
+                if demo_workspace.is_dir():
+                    shutil.copytree(demo_workspace, workspace, dirs_exist_ok=True)
+                return self.send_json(self.store.import_demo(user_id, bundle, workspace))
             if len(parts) == 4 and parts[:2] == ['api', 'sessions'] and parts[3] == 'outcome':
                 self.store.set_outcome(parts[2], body['kind'], body['actual'], body.get('brief'), user_id)
                 return self.send_json({'ok': True})

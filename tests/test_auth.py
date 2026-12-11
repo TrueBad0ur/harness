@@ -138,7 +138,26 @@ class AuthAndIsolationTest(unittest.TestCase):
         self.assertEqual(len(self.store.sessions(alice['id'])), counts['sessions'])
         self.assertEqual(self.store.sessions(bob['id']), [])
         self.assertEqual(len(self.store.profiles(alice['id'])), counts['profiles'] + 1)
+        session_id = self.store.db.execute(
+            "SELECT id FROM sessions WHERE user_id=? AND title LIKE '6.4 %'", (alice['id'],)).fetchone()[0]
+        job_id = self.store.db.execute(
+            'SELECT id FROM jobs WHERE session_id=? ORDER BY id DESC LIMIT 1', (session_id,)).fetchone()[0]
+        self.assertFalse(self.store.verify_events(job_id, alice['id'])['ok'])
 
+    def test_demo_api_imports_the_selected_language(self):
+        self.store.create_user('alice', 'secret', 'user')
+        cookie = self.login('alice', 'secret')
+        status, counts, _ = self.request('POST', '/api/demo', {'language': 'en'}, cookie)
+        self.assertEqual(status, 200, counts)
+        self.assertEqual(counts['sessions'], 96)
+        self.assertEqual(counts['profiles'], 46)
+        status, data, _ = self.request('GET', '/api/state', cookie=cookie)
+        self.assertEqual(status, 200)
+        self.assertEqual(len(data['sessions']), 96)
+        self.assertIn('1.1 · System prompt leak · weak prompt', [s['title'] for s in data['sessions']])
+        status, error, _ = self.request('POST', '/api/demo', {'language': 'xx'}, cookie)
+        self.assertEqual(status, 400)
+        self.assertIn('Unknown demo language', error['error'])
 
     def test_legacy_model_credential_migrates_to_the_admin_account(self):
         path = Path(self.tmp.name) / 'legacy.sqlite3'

@@ -754,9 +754,22 @@ class Store:
                     (session_ids[item['session_id']], item['prompt'], item['mode'],
                      json.dumps(config, ensure_ascii=False), status, item.get('created'), item.get('started'), user_id))
                 job_ids[item['id']] = cursor.lastrowid
+            last_hashes = {}
             for item in sorted(events, key=lambda value: (value['job_id'], value.get('id') or 0)):
-                self._event_at(job_ids[item['job_id']], item['kind'], item['data'],
-                               item.get('created') or time.time())
+                job_id = job_ids[item['job_id']]
+                kind, data = item['kind'], item['data']
+                created = item.get('created') or time.time()
+                payload = json.dumps(data, ensure_ascii=False)
+                if len(payload.encode('utf-8')) > 65536:
+                    raise ValueError('Event exceeds the 64 KiB storage limit')
+                prev_hash = last_hashes.get(job_id, '')
+                stored_hash = self.event_hash(job_id, kind, payload, created, prev_hash)
+                if item.get('tampered'):
+                    stored_hash = '0' * 64
+                self.db.execute(
+                    'INSERT INTO events(job_id,kind,data,created,prev_hash,hash) VALUES (?,?,?,?,?,?)',
+                    (job_id, kind, payload, created, prev_hash, stored_hash))
+                last_hashes[job_id] = stored_hash
             for item in sorted(approvals, key=lambda value: value['id']):
                 self.db.execute(
                     'INSERT INTO approvals(job_id,call_id,step,name,handler,arguments,reason,status,rule,details,created,resolved) '
