@@ -138,8 +138,8 @@ class LocalizationAssetsTest(unittest.TestCase):
     def test_chat_chrome_uses_compact_vertical_spacing(self):
         style = (Path(__file__).resolve().parents[1] / 'app' / 'harness' / 'web' / 'style.css').read_text(encoding='utf-8')
         self.assertIn('height:6dvh', style)
-        self.assertIn('padding:1.4dvh 2.5vw .8dvh', style)
-        self.assertIn('padding:0 2.5vw 1dvh', style)
+        self.assertIn('padding:1.4dvh 34px .8dvh', style)
+        self.assertIn('padding:0 34px 1dvh', style)
         self.assertIn('padding:1.5dvh max(2.5vw,16%)', style)
         self.assertIn('min-height:5dvh', style)
 
@@ -280,7 +280,7 @@ class LocalizationAssetsTest(unittest.TestCase):
         self.assertIn("api('profiles/' + encodeURIComponent(draftId)", script)
         self.assertIn("replace('{name}', () => draft.name)", script)
         self.assertEqual(script.count('function clearSelectedSession()'), 1)
-        self.assertEqual(script.count('clearSelectedSession();'), 3)
+        self.assertEqual(script.count('clearSelectedSession();'), 4)
         self.assertEqual(script.count("localStorage.removeItem('harness-session')"), 1)
         for identifier in ['context-bar', 'model-details-panel', 'max-steps', 'max-tokens', 'context-tokens']:
             self.assertNotIn(f'id="{identifier}"', html)
@@ -593,6 +593,19 @@ class StoreTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 store.submit(session['id'], 'two')
             store.db.close()
+
+
+
+class ConfirmationDialogTest(unittest.TestCase):
+    def test_destructive_actions_use_in_page_confirmation(self):
+        web = Path(__file__).resolve().parents[1] / 'app' / 'harness' / 'web'
+        html = (web / 'index.html').read_text(encoding='utf-8')
+        script = (web / 'app.js').read_text(encoding='utf-8')
+        self.assertIn('id="confirm-dialog"', html)
+        self.assertIn('id="delete-all-profiles"', html)
+        self.assertIn('function confirmDialog(message)', script)
+        self.assertNotIn('confirm(t(', script)
+        self.assertGreaterEqual(script.count('await confirmDialog('), 5)
 
 
 if __name__ == '__main__':

@@ -491,6 +491,24 @@ class Store:
             self._prune_model_credentials(user_id)
             return count
 
+    def delete_all_profiles(self, user_id=None):
+        user_id = user_id or self.default_user_id
+        with self.lock, self.db:
+            if self.queue(user_id):
+                raise ValueError('Stop the active request and wait for it to finish first.')
+            profiles = self.db.execute('SELECT count(*) FROM profiles WHERE user_id=?', (user_id,)).fetchone()[0]
+            sessions = self.db.execute('SELECT count(*) FROM sessions WHERE user_id=?', (user_id,)).fetchone()[0]
+            self.db.execute('DELETE FROM events WHERE job_id IN (SELECT id FROM jobs WHERE user_id=?)', (user_id,))
+            self.db.execute('DELETE FROM approvals WHERE job_id IN (SELECT id FROM jobs WHERE user_id=?)', (user_id,))
+            self.db.execute('DELETE FROM jobs WHERE user_id=?', (user_id,))
+            self.db.execute('DELETE FROM sessions WHERE user_id=?', (user_id,))
+            self.db.execute('DELETE FROM profiles WHERE user_id=?', (user_id,))
+            profile_id = uuid.uuid4().hex[:12]
+            self.db.execute('INSERT INTO profiles(id,config,user_id) VALUES (?,?,?)',
+                            (profile_id, json.dumps(default_config(), ensure_ascii=False), user_id))
+            self._prune_model_credentials(user_id)
+            return {'deleted': profiles, 'sessions': sessions, 'profile_id': profile_id}
+
     def session(self, sid, user_id=None):
         user_id = user_id or self.default_user_id
         with self.lock:

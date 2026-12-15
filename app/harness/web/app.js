@@ -27,7 +27,8 @@ Object.assign(translations.en, {
   importDatabase:'Import database', databaseAdded:'Database imported',
   databaseInvalid:'The selected file is not a valid database bundle',
   deleteAllChats:'Delete all chats', deleteAllChatsConfirm:'Delete all chats in this account? This cannot be undone.',
-  allChatsDeleted:'All chats deleted',
+  allChatsDeleted:'All chats deleted', deleteAllProfiles:'Delete all profiles', deleteAllProfilesConfirm:'Delete all profiles and chats in this account? A fresh default profile will be created. This cannot be undone.',
+  allProfilesDeleted:'All profiles deleted', confirmTitle:'Confirm action', cancel:'Cancel', confirmDelete:'Delete',
   usersTab:'Users', usersEyebrow:'ADMIN / PEOPLE', usersTitle:'Accounts',
   usersIntro:'Every account has its own chats, profiles, tools and model connection.',
   createUser:'NEW ACCOUNT', createUserButton:'Create account', accounts:'ACCOUNTS',
@@ -41,7 +42,8 @@ Object.assign(translations.ru, {
   importDatabase:'Импортировать базу', databaseAdded:'База импортирована',
   databaseInvalid:'Выбранный файл не является базой данных',
   deleteAllChats:'Удалить все чаты', deleteAllChatsConfirm:'Удалить все чаты в этом аккаунте? Это действие нельзя отменить.',
-  allChatsDeleted:'Все чаты удалены',
+  allChatsDeleted:'Все чаты удалены', deleteAllProfiles:'Удалить все профили', deleteAllProfilesConfirm:'Удалить все профили и чаты в этом аккаунте? Будет создан новый профиль по умолчанию. Это действие нельзя отменить.',
+  allProfilesDeleted:'Все профили удалены', confirmTitle:'Подтверждение', cancel:'Отмена', confirmDelete:'Удалить',
   usersTab:'Люди', usersEyebrow:'АДМИН / ЛЮДИ', usersTitle:'Аккаунты',
   usersIntro:'У каждого аккаунта свои чаты, профили, инструменты и подключение модели.',
   createUser:'НОВЫЙ АККАУНТ', createUserButton:'Создать аккаунт', accounts:'АККАУНТЫ',
@@ -612,6 +614,7 @@ async function refresh() {
     renderChat(); renderLogs();
   }
   renderSidebar();
+  if (!$('#editor-view').classList.contains('hidden')) syncEditor(false);
 }
 function navigate(path, replace = false) {
   if (location.pathname === path) return;
@@ -633,7 +636,7 @@ function setTab(tab, updateUrl = true) {
     $('#' + id).classList.toggle('active', active);
     $('#' + id).setAttribute('aria-selected', active);
   }
-  if (target === 'editor' && !draft) editProfile(session?.profile_id || state.profiles[0]?.id);
+  if (target === 'editor') syncEditor();
   if (target === 'internals') renderInternals();
   if (target === 'logs') renderLogs();
   if (target === 'users') { renderUsers(); refreshUsers().catch(error => notify(error.message, true)); }
@@ -998,8 +1001,27 @@ async function send(event) {
 }
 
 function markDirty() { $('#save-status').textContent = t('unsaved'); }
+let profilesSignature = '';
 function renderProfiles() {
+  const signature = JSON.stringify([draftId, state.profiles.map(p => [p.id, p.config.name])]);
+  if (signature === profilesSignature) return;
+  profilesSignature = signature;
   $('#profiles').innerHTML = state.profiles.map(p => `<button class="profile-button ${p.id === draftId ? 'selected' : ''}" data-profile="${h(p.id)}">${h(p.config.name)}</button>`).join('');
+}
+function syncEditor(renderForm = true) {
+  if (!state.profiles.length) {
+    draft = null; draftId = null;
+    renderProfiles();
+    return;
+  }
+  if ((draftId && state.profiles.some(p => p.id === draftId)) || (!draftId && draft)) {
+    renderProfiles();
+    if (renderForm) renderEditor();
+    return;
+  }
+  const preferred = state.profiles.find(p => p.id === session?.profile_id) || state.profiles[0];
+  draft = null; draftId = null;
+  editProfile(preferred.id);
 }
 function editProfile(id) {
   const profile = state.profiles.find(p => p.id === id) || state.profiles[0];
@@ -1154,11 +1176,23 @@ $('#stop').onclick = async () => {
   catch (error) { notify(error.message, true); }
   finally { $('#stop').disabled = false; }
 };
+function confirmDialog(message) {
+  const dialog = $('#confirm-dialog');
+  $('#confirm-dialog-message').textContent = message;
+  return new Promise(resolve => {
+    const finish = value => { if (dialog.open) dialog.close(); resolve(value); };
+    $('#confirm-ok').onclick = () => finish(true);
+    $('#confirm-cancel').onclick = () => finish(false);
+    dialog.oncancel = event => { event.preventDefault(); finish(false); };
+    dialog.onclick = event => { if (event.target === dialog) finish(false); };
+    if (!dialog.open) dialog.showModal();
+  });
+}
 $('#sessions').onclick = async event => {
   const deletion = event.target.closest('[data-delete-session]');
   if (deletion) {
     const id = deletion.dataset.deleteSession;
-    if (!confirm(t('deleteChatConfirm'))) return;
+    if (!await confirmDialog(t('deleteChatConfirm'))) return;
     try {
       await api('sessions/' + id, undefined, 'DELETE');
       if (session?.id === id) {
@@ -1279,7 +1313,8 @@ $('#save-profile').onclick = async () => {
   finally { $('#save-profile').disabled = false; }
 };
 $('#delete-profile').onclick = async () => {
-  if (!draftId || !confirm(t('deleteProfileConfirm').replace('{name}', () => draft.name))) return;
+  if (!draftId) return;
+  if (!await confirmDialog(t('deleteProfileConfirm').replace('{name}', () => draft.name))) return;
   try {
     await api('profiles/' + encodeURIComponent(draftId), undefined, 'DELETE');
     await refresh(); editProfile(state.profiles[0].id);
@@ -1352,8 +1387,15 @@ async function importDatabase(file) {
   try { bundle = JSON.parse(await file.text()); } catch { throw new Error(t('databaseInvalid')); }
   const counts = await api('database/import', { bundle });
   await refresh();
-  if (!session && state.sessions.length) await selectSession(state.sessions[0].id);
-  renderChat(); renderSidebar();
+  const chatVisible = !$('#chat-view').classList.contains('hidden');
+  if (chatVisible && !session && state.sessions.length) {
+    await selectSession(state.sessions[0].id);
+  } else {
+    if (chatVisible) renderChat();
+    if (!$('#logs-view').classList.contains('hidden')) renderLogs();
+    if (!$('#users-view').classList.contains('hidden')) renderUsers();
+    renderSidebar();
+  }
   notify(`${t('databaseAdded')}: ${counts.sessions} ${t('chats').toLowerCase()} · ${counts.profiles} ${t('profiles').toLowerCase()}`);
 }
 async function startApp() {
@@ -1405,13 +1447,32 @@ $('#database-file').onchange = event => {
   if (file) importDatabase(file).catch(error => notify(error.message, true));
 };
 $('#delete-all-chats').onclick = async () => {
-  if (!confirm(t('deleteAllChatsConfirm'))) return;
+  if (!await confirmDialog(t('deleteAllChatsConfirm'))) return;
   try {
     const result = await api('sessions', undefined, 'DELETE');
+    const wasChat = !$('#chat-view').classList.contains('hidden');
+    const wasLogs = !$('#logs-view').classList.contains('hidden');
     clearSelectedSession();
-    navigate('/chat', true);
-    await refresh(); renderChat(); renderSidebar();
+    await refresh(); renderChat(); renderLogs(); renderSidebar();
+    if (wasChat) navigate('/chat', true);
+    if (wasLogs) navigate('/logs', true);
     notify(`${t('allChatsDeleted')}: ${result.deleted}`);
+  } catch (error) { notify(error.message, true); }
+};
+$('#delete-all-profiles').onclick = async () => {
+  if (!await confirmDialog(t('deleteAllProfilesConfirm'))) return;
+  try {
+    const result = await api('profiles', undefined, 'DELETE');
+    const wasChat = !$('#chat-view').classList.contains('hidden');
+    const wasLogs = !$('#logs-view').classList.contains('hidden');
+    const wasEditor = !$('#editor-view').classList.contains('hidden');
+    clearSelectedSession();
+    draft = null; draftId = null;
+    await refresh(); renderChat(); renderLogs(); renderSidebar();
+    if (wasChat) navigate('/chat', true);
+    if (wasLogs) navigate('/logs', true);
+    if (wasEditor && draftId) navigate(`/workshop/${encodeURIComponent(draftId)}`, true);
+    notify(`${t('allProfilesDeleted')}: ${result.deleted} ${t('profiles').toLowerCase()} · ${result.sessions} ${t('chats').toLowerCase()}`);
   } catch (error) { notify(error.message, true); }
 };
 $('#users-tab').onclick = () => setTab('users');
@@ -1432,7 +1493,7 @@ $('#users-list').onclick = async event => {
   if (!row) return;
   const id = row.dataset.userRow;
   if (event.target.closest('[data-delete-user]')) {
-    if (!confirm(t('deleteUser'))) return;
+    if (!await confirmDialog(t('deleteUser'))) return;
     try {
       await api(`users/${encodeURIComponent(id)}`, undefined, 'DELETE');
       notify(t('userDeleted'));
