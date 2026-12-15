@@ -176,6 +176,21 @@ class AuthAndIsolationTest(unittest.TestCase):
         self.assertEqual(status, 400)
         self.assertIn('Database bundle is required', error['error'])
 
+    def test_delete_all_sessions_is_per_user(self):
+        alice = self.store.create_user('alice', 'secret', 'user')
+        bob = self.store.create_user('bob', 'secret', 'user')
+        alice_profile = self.store.profiles(alice['id'])[0]['id']
+        bob_profile = self.store.profiles(bob['id'])[0]['id']
+        self.store.create_session('chat', alice_profile, 'Alice 1', user_id=alice['id'])
+        self.store.create_session('chat', alice_profile, 'Alice 2', user_id=alice['id'])
+        self.store.create_session('chat', bob_profile, 'Bob 1', user_id=bob['id'])
+        cookie = self.login('alice', 'secret')
+        status, result, _ = self.request('DELETE', '/api/sessions', cookie=cookie)
+        self.assertEqual(status, 200, result)
+        self.assertEqual(result['deleted'], 2)
+        self.assertEqual(self.store.sessions(alice['id']), [])
+        self.assertEqual(len(self.store.sessions(bob['id'])), 1)
+
     def test_legacy_model_credential_migrates_to_the_admin_account(self):
         path = Path(self.tmp.name) / 'legacy.sqlite3'
         first = Store(path)

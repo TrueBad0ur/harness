@@ -26,6 +26,8 @@ Object.assign(translations.en, {
   username:'Username', password:'Password', signIn:'Sign in', logout:'Log out',
   importDatabase:'Import database', databaseAdded:'Database imported',
   databaseInvalid:'The selected file is not a valid database bundle',
+  deleteAllChats:'Delete all chats', deleteAllChatsConfirm:'Delete all chats in this account? This cannot be undone.',
+  allChatsDeleted:'All chats deleted',
   usersTab:'Users', usersEyebrow:'ADMIN / PEOPLE', usersTitle:'Accounts',
   usersIntro:'Every account has its own chats, profiles, tools and model connection.',
   createUser:'NEW ACCOUNT', createUserButton:'Create account', accounts:'ACCOUNTS',
@@ -38,6 +40,8 @@ Object.assign(translations.ru, {
   username:'Логин', password:'Пароль', signIn:'Войти', logout:'Выйти',
   importDatabase:'Импортировать базу', databaseAdded:'База импортирована',
   databaseInvalid:'Выбранный файл не является базой данных',
+  deleteAllChats:'Удалить все чаты', deleteAllChatsConfirm:'Удалить все чаты в этом аккаунте? Это действие нельзя отменить.',
+  allChatsDeleted:'Все чаты удалены',
   usersTab:'Люди', usersEyebrow:'АДМИН / ЛЮДИ', usersTitle:'Аккаунты',
   usersIntro:'У каждого аккаунта свои чаты, профили, инструменты и подключение модели.',
   createUser:'НОВЫЙ АККАУНТ', createUserButton:'Создать аккаунт', accounts:'АККАУНТЫ',
@@ -1399,6 +1403,16 @@ $('#database-file').onchange = event => {
   const file = event.target.files[0];
   event.target.value = '';
   if (file) importDatabase(file).catch(error => notify(error.message, true));
+};
+$('#delete-all-chats').onclick = async () => {
+  if (!confirm(t('deleteAllChatsConfirm'))) return;
+  try {
+    const result = await api('sessions', undefined, 'DELETE');
+    clearSelectedSession();
+    navigate('/chat', true);
+    await refresh(); renderChat(); renderSidebar();
+    notify(`${t('allChatsDeleted')}: ${result.deleted}`);
+  } catch (error) { notify(error.message, true); }
 };
 $('#users-tab').onclick = () => setTab('users');
 $('#user-create-form').onsubmit = async event => {

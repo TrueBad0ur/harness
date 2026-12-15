@@ -464,6 +464,9 @@ class Handler(BaseHTTPRequestHandler):
                 if user is None:
                     return
                 user_id = user['id']
+            if parts == ['api', 'sessions']:
+                count = self.store.delete_all_sessions(user_id)
+                return self.send_json({'ok': True, 'deleted': count})
             if len(parts) == 3 and parts[:2] == ['api', 'sessions']:
                 self.store.delete_session(parts[2], user_id)
             elif len(parts) == 3 and parts[:2] == ['api', 'profiles']:

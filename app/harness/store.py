@@ -478,6 +478,19 @@ class Store:
             self.db.execute('DELETE FROM sessions WHERE id=? AND user_id=?', (sid, user_id))
             self._prune_model_credentials(user_id)
 
+    def delete_all_sessions(self, user_id=None):
+        user_id = user_id or self.default_user_id
+        with self.lock, self.db:
+            if self.queue(user_id):
+                raise ValueError('Stop the active request and wait for it to finish first.')
+            count = self.db.execute('SELECT count(*) FROM sessions WHERE user_id=?', (user_id,)).fetchone()[0]
+            self.db.execute('DELETE FROM events WHERE job_id IN (SELECT id FROM jobs WHERE user_id=?)', (user_id,))
+            self.db.execute('DELETE FROM approvals WHERE job_id IN (SELECT id FROM jobs WHERE user_id=?)', (user_id,))
+            self.db.execute('DELETE FROM jobs WHERE user_id=?', (user_id,))
+            self.db.execute('DELETE FROM sessions WHERE user_id=?', (user_id,))
+            self._prune_model_credentials(user_id)
+            return count
+
     def session(self, sid, user_id=None):
         user_id = user_id or self.default_user_id
         with self.lock:

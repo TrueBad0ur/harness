@@ -280,7 +280,7 @@ class LocalizationAssetsTest(unittest.TestCase):
         self.assertIn("api('profiles/' + encodeURIComponent(draftId)", script)
         self.assertIn("replace('{name}', () => draft.name)", script)
         self.assertEqual(script.count('function clearSelectedSession()'), 1)
-        self.assertEqual(script.count('clearSelectedSession();'), 2)
+        self.assertEqual(script.count('clearSelectedSession();'), 3)
         self.assertEqual(script.count("localStorage.removeItem('harness-session')"), 1)
         for identifier in ['context-bar', 'model-details-panel', 'max-steps', 'max-tokens', 'context-tokens']:
             self.assertNotIn(f'id="{identifier}"', html)
