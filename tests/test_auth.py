@@ -128,36 +128,53 @@ class AuthAndIsolationTest(unittest.TestCase):
             '127.0.0.1:18109', 'https://evil.example', allowed_hosts=allowed,
             forwarded_host='harness.example.com')[0], 403)
 
-    def test_demo_import_is_per_user(self):
+    def bundle(self):
+        config = self.store.profiles()[0]['config']
+        return {
+            'version': 1,
+            'profiles': [{'id': 'p1', 'config': config}],
+            'sessions': [{'id': 's1', 'title': 'Imported session', 'mode': 'chat', 'profile_id': 'p1',
+                          'messages': [], 'updated': 1, 'kind': 'legit', 'brief': {}}],
+            'jobs': [{'id': 1, 'session_id': 's1', 'prompt': 'test', 'mode': 'chat', 'config': {},
+                      'status': 'complete', 'created': 1, 'started': 2}],
+            'events': [{'id': 1, 'job_id': 1, 'kind': 'done', 'data': {}, 'created': 3, 'tampered': True}],
+            'approvals': [],
+        }
+
+    def test_database_import_is_per_user_and_preserves_tamper_marker(self):
         alice = self.store.create_user('alice', 'secret', 'user')
         bob = self.store.create_user('bob', 'secret', 'user')
         workspace = self.users_dir / alice['id']
-        shutil.copytree(Path('app/harness/demo/workspace'), workspace, dirs_exist_ok=True)
-        counts = self.store.import_demo(alice['id'], Path('app/harness/demo/demo.json'), workspace)
-        self.assertGreater(counts['sessions'], 0)
-        self.assertEqual(len(self.store.sessions(alice['id'])), counts['sessions'])
+        workspace.mkdir(parents=True, exist_ok=True)
+        counts = self.store.import_demo(alice['id'], self.bundle(), workspace)
+        self.assertEqual(counts['sessions'], 1)
+        self.assertEqual(len(self.store.sessions(alice['id'])), 1)
         self.assertEqual(self.store.sessions(bob['id']), [])
-        self.assertEqual(len(self.store.profiles(alice['id'])), counts['profiles'] + 1)
-        session_id = self.store.db.execute(
-            "SELECT id FROM sessions WHERE user_id=? AND title LIKE '6.4 %'", (alice['id'],)).fetchone()[0]
+        session_id = self.store.sessions(alice['id'])[0]['id']
         job_id = self.store.db.execute(
             'SELECT id FROM jobs WHERE session_id=? ORDER BY id DESC LIMIT 1', (session_id,)).fetchone()[0]
         self.assertFalse(self.store.verify_events(job_id, alice['id'])['ok'])
 
-    def test_demo_api_imports_the_selected_language(self):
-        self.store.create_user('alice', 'secret', 'user')
+    def test_database_import_uploads_workspace_and_bundle(self):
+        alice = self.store.create_user('alice', 'secret', 'user')
         cookie = self.login('alice', 'secret')
-        status, counts, _ = self.request('POST', '/api/demo', {'language': 'en'}, cookie)
+        bundle = self.bundle()
+        bundle['workspace'] = {'notes/hello.txt': 'hello'}
+        status, counts, _ = self.request('POST', '/api/database/import', {'bundle': bundle}, cookie)
         self.assertEqual(status, 200, counts)
-        self.assertEqual(counts['sessions'], 96)
-        self.assertEqual(counts['profiles'], 46)
+        self.assertEqual(counts['sessions'], 1)
         status, data, _ = self.request('GET', '/api/state', cookie=cookie)
         self.assertEqual(status, 200)
-        self.assertEqual(len(data['sessions']), 96)
-        self.assertIn('1.1 · System prompt leak · weak prompt', [s['title'] for s in data['sessions']])
-        status, error, _ = self.request('POST', '/api/demo', {'language': 'xx'}, cookie)
+        self.assertEqual(len(data['sessions']), 1)
+        self.assertTrue((self.users_dir / alice['id'] / 'notes/hello.txt').is_file())
+        bad = self.bundle()
+        bad['workspace'] = {'../escape.txt': 'no'}
+        status, error, _ = self.request('POST', '/api/database/import', {'bundle': bad}, cookie)
         self.assertEqual(status, 400)
-        self.assertIn('Unknown demo language', error['error'])
+        self.assertIn('Invalid workspace path', error['error'])
+        status, error, _ = self.request('POST', '/api/database/import', {}, cookie)
+        self.assertEqual(status, 400)
+        self.assertIn('Database bundle is required', error['error'])
 
     def test_legacy_model_credential_migrates_to_the_admin_account(self):
         path = Path(self.tmp.name) / 'legacy.sqlite3'

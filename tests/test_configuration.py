@@ -67,8 +67,8 @@ class PublicConfigurationTest(unittest.TestCase):
             self.assertIn('mcp_call', readme)
             self.assertIn('scripts/check_browser.py', readme)
             self.assertIn('Playwright', readme)
-        self.assertIn('Quick start initializes', english)
-        self.assertIn('Quick start создаёт', russian)
+        self.assertIn('Import database', english)
+        self.assertIn('Импортировать базу', russian)
 
     def test_security_notes_cover_both_model_images_and_scan_scope(self):
         security = (ROOT / 'SECURITY.md').read_text(encoding='utf-8')

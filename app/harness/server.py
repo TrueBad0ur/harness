@@ -22,10 +22,6 @@ ROOT = Path(__file__).resolve().parent
 WORKSPACE = Path(os.environ.get('WORKSPACE', ROOT / 'workspace')).resolve()
 DATA = Path(os.environ.get('DATA_DIR', ROOT / 'data'))
 USERS_WORKSPACE = WORKSPACE / 'users'
-DEMO_BUNDLES = {
-    'ru': (ROOT / 'demo' / 'demo.json', ROOT / 'demo' / 'workspace'),
-    'en': (ROOT / 'demo' / 'demo-en.json', ROOT / 'demo' / 'workspace-en'),
-}
 ENDPOINT = os.environ.get('MODEL_ENDPOINT', 'http://127.0.0.1:18080/v1')
 MODEL_NAME = os.environ.get('MODEL_NAME', 'Local model')
 MODEL_ID = os.environ.get('MODEL_ID', 'local-agent')
@@ -340,8 +336,10 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if not self.enforce_request_policy(include_origin=True):
                 return
+            parts = urlsplit(self.path).path.strip('/').split('/')
             length = int(self.headers.get('Content-Length', '0'))
-            if not 0 < length <= 128000:
+            limit = 8_000_000 if parts == ['api', 'database', 'import'] else 128000
+            if not 0 < length <= limit:
                 raise ValueError('Invalid request size')
             raw = self.rfile.read(length)
             if len(raw) != length:
@@ -349,7 +347,6 @@ class Handler(BaseHTTPRequestHandler):
             body = json.loads(raw)
             if not isinstance(body, dict):
                 raise ValueError('Expected a JSON object')
-            parts = urlsplit(self.path).path.strip('/').split('/')
             if parts == ['api', 'auth', 'login']:
                 username, password = body.get('username'), body.get('password')
                 if not isinstance(username, str) or not isinstance(password, str):
@@ -406,15 +403,35 @@ class Handler(BaseHTTPRequestHandler):
             if parts == ['api', 'sessions']:
                 return self.send_json(self.store.create_session(body['mode'], body['profile_id'], body.get('title'),
                                                                    body.get('kind', ''), body.get('brief'), user_id), 201)
-            if parts == ['api', 'demo']:
-                language = body.get('language', 'ru')
-                if language not in DEMO_BUNDLES:
-                    raise ValueError('Unknown demo language')
-                bundle, demo_workspace = DEMO_BUNDLES[language]
-                if not bundle.is_file():
-                    raise ValueError('The demo bundle is not installed')
-                if demo_workspace.is_dir():
-                    shutil.copytree(demo_workspace, workspace, dirs_exist_ok=True)
+            if parts == ['api', 'database', 'import']:
+                bundle = body.get('bundle')
+                if not isinstance(bundle, dict):
+                    raise ValueError('Database bundle is required')
+                files = bundle.get('workspace') or {}
+                if not isinstance(files, dict) or len(files) > 1000:
+                    raise ValueError('Invalid workspace file list')
+                base = workspace.resolve()
+                total = 0
+                pending = []
+                for name, content in files.items():
+                    if not isinstance(name, str) or not isinstance(content, str):
+                        raise ValueError('Invalid workspace file')
+                    relative = Path(name)
+                    if not name or relative.is_absolute() or '..' in relative.parts:
+                        raise ValueError('Invalid workspace path')
+                    target = (base / relative).resolve()
+                    if target != base and base not in target.parents:
+                        raise ValueError('Invalid workspace path')
+                    encoded = content.encode('utf-8')
+                    total += len(encoded)
+                    if len(encoded) > 1_000_000 or total > 10_000_000:
+                        raise ValueError('Database workspace is too large')
+                    pending.append((target, content))
+                for target, content in pending:
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_text(content, encoding='utf-8')
+                bundle = dict(bundle)
+                bundle.pop('workspace', None)
                 return self.send_json(self.store.import_demo(user_id, bundle, workspace))
             if len(parts) == 4 and parts[:2] == ['api', 'sessions'] and parts[3] == 'outcome':
                 self.store.set_outcome(parts[2], body['kind'], body['actual'], body.get('brief'), user_id)

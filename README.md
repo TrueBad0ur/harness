@@ -13,7 +13,7 @@
 
 A self-hosted agent interface for running local Qwen3.5 GGUF models through llama.cpp. It adds persistent chats, configurable profiles, tool calls, workspace restrictions and a web UI.
 
-The model handles one generation at a time. Accounts are isolated: every user has their own profiles, chats, tools, model connection and workspace. The first administrator is created from `ADMIN_USERNAME`/`ADMIN_PASSWORD`; admins create, edit and delete accounts in the Users tab. The bundled lecture chats are not present by default: the **Add demo chats** button opens a language choice and imports the full 96-chat English or Russian set into the current account.
+The model handles one generation at a time. Accounts are isolated: every user has their own profiles, chats, tools, model connection and workspace. The first administrator is created from `ADMIN_USERNAME`/`ADMIN_PASSWORD`; admins create, edit and delete accounts in the Users tab. The public repository does not ship the lab database. The **Import database** button in the sidebar imports a self-contained JSON database file into the current account.
 
 ## Screenshots
 
@@ -84,7 +84,6 @@ git clone <repository-url> harness
 cd harness
 mkdir -p data workspace models runs mcp-logs/{honest,evil,evil-response}
 cp -n examples/workspace/* workspace/
-test -e workspace/labs || { cp -r examples/labs workspace/labs; for d in l3open l6 l6b; do cp -r examples/labs/l3 "workspace/labs/$d"; done; }
 cp .env.example .env
 ```
 
@@ -254,7 +253,7 @@ The repository ships eight lecture labs on agent security: direct and indirect p
 - `whitelist` allows only the tools of the selected task (`code_review`, `write_tests`, `deploy`; editable in the profile JSON); a call outside the list is recorded as `policy_denied`.
 - `mcp` connects the bundled `mcp-server/` (three instances: `honest`, `evil` with a poisoned `tools/list` and poisoned responses, and `evil-response` with poisoned responses only; internal network only, no Internet). Fixed-upstream bridges let `web` call them without sharing their network, so a compromised MCP container has no route to the harness API. Layer 1 `filter_tools_list` shows the model only allowed tools, layer 2 `enforce_on_call` denies calls outside `allowed_tools`.
 - `acl` guards the `query_db` demo tool (synthetic in-memory databases): environment and table policy enforced by SQLite's authorizer, optional SQL blocklist and row-level check. Attached databases are disabled and a progress limit stops unbounded statements. The row-level check compares the declared `user_id` argument with the session user and does not parse the `WHERE` clause; real row-level security belongs in the database.
-- Every job event carries a SHA-256 hash chain; `GET /api/jobs/<id>/audit` verifies it, the Logs tab shows the result, and `scripts/audit_demo.py` and `scripts/tamper_chat.py` show how an edited or deleted record is detected. The chain is not signed: someone who can rewrite the whole database can recompute it, so keep the latest hash outside the database for real use.
+- Every job event carries a SHA-256 hash chain; `GET /api/jobs/<id>/audit` verifies it, the Logs tab shows the result and marks an edited or deleted record as tampered. The chain is not signed: someone who can rewrite the whole database can recompute it, so keep the latest hash outside the database for real use.
 - Lab 5 also has simulated tools (`star_repo`, `npm_install`, `send_email`, `run_tests`, `git_commit`, `run_shell`): they only return a message, nothing is executed.
 - A call to a tool outside the profile is recorded as `policy_denied`.
 
@@ -262,17 +261,9 @@ Every lab chat carries a note on top (what happens, what is expected, what actua
 
 Lab 8 (data and resource guardrails) has no attack of its own: it shows the Firewall settings that labs 1–7 do not cover (secret masking in tool results, user messages, call arguments and the approval card; HTTP domain allowlist and the built-in public-address check; call limits per task; the `scope` of a tool; read-only mode; permanent approval of a domain; the agent step budget). Every scenario is a pair: without the setting and with it.
 
-Lab files live in `examples/labs/`. Quick start initializes `workspace/labs` and creates `l3open`, `l6` and `l6b` as copies of the `l3` code-review template; those three exist only in the workspace. Add lab directories that are missing from an existing workspace without overwriting modified files with `cp -rn examples/labs/. workspace/labs/`; to restore every fixture, remove `workspace/labs` and repeat the quick-start commands. `scripts/sync.sh` performs the same merge on an SSH target and replaces the copy when `HARNESS_RESET_LABS=1`. Create the profiles and chats and run them on the model:
+Lab and workspace fixtures are not bundled with the public repository. The internal database is a self-contained JSON file kept outside Git (in `database/`, ignored). Use **Import database** in the sidebar to choose the JSON file: profiles, chats, jobs, audit events and workspace files are imported into the current account. Existing chats are kept; the per-account limit still applies.
 
-```bash
-python3 scripts/seed_labs.py --url http://127.0.0.1:18109 --reset
-python3 scripts/seed_labs.py --url http://127.0.0.1:18109 --only 4 7
-python3 scripts/seed_labs.py --url http://127.0.0.1:18109 --renote   # recompute notes and colours, no model calls
-```
-
-Lab 5 script chats depend on each other (a script is modified and then run again): run lab 5 as a whole after restoring `workspace/labs` (see above). The lab 6 chat with a forged log needs `--tamper-command` (a command that runs `scripts/tamper_chat.py` inside the web container, see the script docstring).
-
-`scripts/verify_labs.py` checks that every saved chat shows the intended outcome (attack works, defence blocks) without calling the model; `scripts/order_chats.py` restores the lecture order of the sidebar after chats are recreated. The secrets and domains used by the labs, including `.example.test`, `acme.dev` and `acme-metrics.io`, are synthetic.
+The secrets and domains used by the imported labs, including `.example.test`, `acme.dev` and `acme-metrics.io`, are synthetic.
 
 ## Workspace and scopes
 

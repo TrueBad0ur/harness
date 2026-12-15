@@ -716,7 +716,8 @@ class Store:
     def import_demo(self, user_id, bundle_path, workspace):
         """Copy the bundled lecture profiles, chats, jobs and audit events into one account."""
         user_id = user_id or self.default_user_id
-        bundle = json.loads(Path(bundle_path).read_text(encoding='utf-8'))
+        bundle = bundle_path if isinstance(bundle_path, dict) else json.loads(
+            Path(bundle_path).read_text(encoding='utf-8'))
         profiles = bundle.get('profiles') or []
         sessions = bundle.get('sessions') or []
         jobs = bundle.get('jobs') or []

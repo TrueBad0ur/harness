@@ -24,11 +24,9 @@ Object.assign(translations.ru, {
 Object.assign(translations.en, {
   loginTitle:'Sign in', loginHint:'Use the account created by the administrator.',
   username:'Username', password:'Password', signIn:'Sign in', logout:'Log out',
-  addDemo:'Add demo chats', demoEyebrow:'LECTURE SETS', demoTitle:'Add demo chats',
-  demoIntro:'Choose the language of the lab set to add to this account. Existing chats are kept.',
-  demoEnglish:'English labs', demoEnglishHint:'The full English lecture set with all 96 chats.',
-  demoRussian:'Russian labs', demoRussianHint:'The full Russian lecture set with all 96 chats.',
-  demoAdded:'Demo chats added', usersTab:'Users', usersEyebrow:'ADMIN / PEOPLE', usersTitle:'Accounts',
+  importDatabase:'Import database', databaseAdded:'Database imported',
+  databaseInvalid:'The selected file is not a valid database bundle',
+  usersTab:'Users', usersEyebrow:'ADMIN / PEOPLE', usersTitle:'Accounts',
   usersIntro:'Every account has its own chats, profiles, tools and model connection.',
   createUser:'NEW ACCOUNT', createUserButton:'Create account', accounts:'ACCOUNTS',
   userRole:'Role', roleAdmin:'Admin', roleUser:'User', deleteUser:'Delete', saveUser:'Save',
@@ -38,11 +36,9 @@ Object.assign(translations.en, {
 Object.assign(translations.ru, {
   loginTitle:'Вход', loginHint:'Используйте аккаунт, созданный администратором.',
   username:'Логин', password:'Пароль', signIn:'Войти', logout:'Выйти',
-  addDemo:'Добавить демо-чаты', demoEyebrow:'ЛЕКЦИОННЫЕ НАБОРЫ', demoTitle:'Добавить демо-чаты',
-  demoIntro:'Выбери язык набора лаб для этого аккаунта. Существующие чаты сохранятся.',
-  demoEnglish:'Английские лабы', demoEnglishHint:'Полный английский набор: 96 чатов.',
-  demoRussian:'Русские лабы', demoRussianHint:'Полный русский набор: 96 чатов.',
-  demoAdded:'Демо-чаты добавлены', usersTab:'Люди', usersEyebrow:'АДМИН / ЛЮДИ', usersTitle:'Аккаунты',
+  importDatabase:'Импортировать базу', databaseAdded:'База импортирована',
+  databaseInvalid:'Выбранный файл не является базой данных',
+  usersTab:'Люди', usersEyebrow:'АДМИН / ЛЮДИ', usersTitle:'Аккаунты',
   usersIntro:'У каждого аккаунта свои чаты, профили, инструменты и подключение модели.',
   createUser:'НОВЫЙ АККАУНТ', createUserButton:'Создать аккаунт', accounts:'АККАУНТЫ',
   userRole:'Роль', roleAdmin:'Админ', roleUser:'Пользователь', deleteUser:'Удалить', saveUser:'Сохранить',
@@ -53,6 +49,11 @@ const t = key => translations[language][key] ?? translations.en[key] ?? key;
 const errorPairs = [
   ['Unknown mode', 'Неизвестный режим'],
   ['Unknown demo language', 'Неизвестный язык демо-набора'],
+  ['Database bundle is required', 'Не выбран файл базы данных'],
+  ['Invalid workspace file list', 'Некорректный список файлов workspace'],
+  ['Invalid workspace file', 'Некорректный файл workspace'],
+  ['Invalid workspace path', 'Некорректный путь в workspace'],
+  ['Database workspace is too large', 'Слишком большой workspace в базе'],
   ['The 200-chat limit has been reached. Delete old chats.', 'Достигнут лимит 200 диалогов. Удалите старые диалоги.'],
   ['The last profile cannot be deleted. Create another profile first.', 'Нельзя удалить последний профиль. Сначала создайте другой.'],
   ['Stop the active request and wait for it to finish first.', 'Сначала остановите активный запрос и дождитесь завершения.'],
@@ -1342,12 +1343,14 @@ async function refreshUsers() {
   users = (await api('users')).users;
   renderUsers();
 }
-async function addDemo(demoLanguage) {
-  const counts = await api('demo', { language: demoLanguage });
+async function importDatabase(file) {
+  let bundle;
+  try { bundle = JSON.parse(await file.text()); } catch { throw new Error(t('databaseInvalid')); }
+  const counts = await api('database/import', { bundle });
   await refresh();
   if (!session && state.sessions.length) await selectSession(state.sessions[0].id);
   renderChat(); renderSidebar();
-  notify(`${t('demoAdded')}: ${counts.sessions} ${t('chats').toLowerCase()} · ${counts.profiles} ${t('profiles').toLowerCase()}`);
+  notify(`${t('databaseAdded')}: ${counts.sessions} ${t('chats').toLowerCase()} · ${counts.profiles} ${t('profiles').toLowerCase()}`);
 }
 async function startApp() {
   if (appStarted) {
@@ -1391,15 +1394,12 @@ $('#logout').onclick = async () => {
   try { await api('auth/logout', {}); } catch {}
   location.reload();
 };
-$('#add-demo').onclick = () => { if (!$('#demo-dialog').open) $('#demo-dialog').showModal(); };
-$('#demo-dialog-close').onclick = () => $('#demo-dialog').close();
-for (const button of document.querySelectorAll('[data-demo-language]')) {
-  button.onclick = () => {
-    const demoLanguage = button.dataset.demoLanguage;
-    $('#demo-dialog').close();
-    addDemo(demoLanguage).catch(error => notify(error.message, true));
-  };
-}
+$('#import-database').onclick = () => $('#database-file').click();
+$('#database-file').onchange = event => {
+  const file = event.target.files[0];
+  event.target.value = '';
+  if (file) importDatabase(file).catch(error => notify(error.message, true));
+};
 $('#users-tab').onclick = () => setTab('users');
 $('#user-create-form').onsubmit = async event => {
   event.preventDefault();
