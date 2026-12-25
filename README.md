@@ -77,11 +77,12 @@ By default the web UI binds `0.0.0.0:18109` (put an authenticated reverse proxy 
 
 ## Build and run
 
-Both modes use the same application and MCP images. The CPU override replaces only the llama.cpp model image, removes the GPU device and labels the runtime as CPU. This server keeps the working copy at `/home/ai/harness` and runs the stack from it, so run every command below in that directory; the clone step is only for a fresh host. Prepare the directories, demo workspace and environment file once:
+Both modes use the same application and MCP images. The CPU override replaces only the llama.cpp model image, removes the GPU device and labels the runtime as CPU. This server keeps the working copy at `/home/ai/services/harness` and runs the stack from it, so run every command below in that directory; the clone step is only for a fresh host. Prepare the directories, demo workspace and environment file once:
 
 ```bash
-git clone <repository-url> harness
-cd harness
+mkdir -p ~/services
+git clone <repository-url> ~/services/harness
+cd ~/services/harness
 mkdir -p data workspace models runs mcp-logs/{honest,evil,evil-response}
 cp -n examples/workspace/* workspace/
 cp .env.example .env
@@ -143,6 +144,23 @@ docker compose ps
 ```
 
 Without `COMPOSE_FILE`, pass both files explicitly each time: `docker compose -f docker-compose.yml -f docker-compose.cpu.yml up -d --build`. Check the effective configuration with `docker compose config`: in CPU mode the `model` service has no `devices` entry and uses `--threads`.
+
+### Demo without the model
+
+To show the interface and imported chats without starting llama.cpp or loading the GPU/VRAM, use the demo Compose file. It runs the same `web`, `runner` and MCP services as the main stack, but omits `model` and `model-api`. Stop the normal stack first because it uses the same project name, ports and volumes:
+
+```bash
+docker compose down
+docker compose -f docker-compose.demo.yml up -d
+docker compose -f docker-compose.demo.yml ps
+```
+
+Model generation is unavailable in this mode; browsing chats, profiles, Workshop, Internals, Logs and Users works normally. To return to the model:
+
+```bash
+docker compose -f docker-compose.demo.yml down
+docker compose up -d
+```
 
 ### Applying changes
 
@@ -331,7 +349,8 @@ All persistent paths are local bind mounts; Docker named volumes are not used.
 - `data/harness.sqlite3` contains profiles, chats, messages, jobs and events;
 - `models/` contains the GGUF model;
 - `runs/` contains CLI traces and browser-check artifacts;
-- `mcp-logs/` contains the request logs of the three bundled MCP servers.
+- `mcp-logs/` contains the request logs of the three bundled MCP servers;
+- `database/` contains the internal lab database files (`labs-ru.json`, `labs-en.json` and their workspaces/tools); it is ignored by Git and imported through the web UI.
 
 Do not remove `data/` if chat history and profiles must survive. Deleting a chat removes its database history but does not delete files created in `workspace/`.
 
@@ -360,7 +379,7 @@ Other processes using the same GPU will compete with model generation for VRAM a
 
 ## Deploying on this server
 
-This host is both the development machine and the deployment target: the working tree in `/home/ai/harness` is the source of truth and the running installation, and `data/`, `workspace/`, `models/` and `mcp-logs/` are bind-mounted from it. There is no separate workstation checkout to keep in sync.
+This host is both the development machine and the deployment target: the working tree in `/home/ai/services/harness` is the source of truth and the running installation, and `data/`, `workspace/`, `models/` and `mcp-logs/` are bind-mounted from it. There is no separate workstation checkout to keep in sync.
 
 Rebuild and recreate the web container after application or container changes:
 

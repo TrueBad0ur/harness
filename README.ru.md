@@ -77,11 +77,12 @@ Self-hosted интерфейс для запуска локальных GGUF-м�
 
 ## Сборка и запуск
 
-Оба режима используют одинаковые образы приложения и MCP. CPU-override заменяет только образ llama.cpp, убирает GPU-устройство и помечает runtime как CPU. Рабочая копия на этом сервере лежит в `/home/ai/harness`, и стек запускается из неё, поэтому все команды ниже выполняйте в этом каталоге; `git clone` нужен только на новом хосте. Один раз подготовьте каталоги, демо-workspace и файл окружения:
+Оба режима используют одинаковые образы приложения и MCP. CPU-override заменяет только образ llama.cpp, убирает GPU-устройство и помечает runtime как CPU. Рабочая копия на этом сервере лежит в `/home/ai/services/harness`, и стек запускается из неё, поэтому все команды ниже выполняйте в этом каталоге; `git clone` нужен только на новом хосте. Один раз подготовьте каталоги, демо-workspace и файл окружения:
 
 ```bash
-git clone <repository-url> harness
-cd harness
+mkdir -p ~/services
+git clone <repository-url> ~/services/harness
+cd ~/services/harness
 mkdir -p data workspace models runs mcp-logs/{honest,evil,evil-response}
 cp -n examples/workspace/* workspace/
 cp .env.example .env
@@ -143,6 +144,23 @@ docker compose ps
 ```
 
 Без `COMPOSE_FILE` указывайте оба файла каждый раз: `docker compose -f docker-compose.yml -f docker-compose.cpu.yml up -d --build`. Итоговую конфигурацию показывает `docker compose config`: в режиме CPU у сервиса `model` нет `devices`, используется `--threads`.
+
+### Демо без модели
+
+Чтобы показать интерфейс и импортированные чаты без запуска llama.cpp и нагрузки на GPU/VRAM, используйте демо-файл Compose. Он запускает те же сервисы `web`, `runner` и MCP, что и основной стек, но без `model` и `model-api`. Сначала остановите обычный стек: у него то же имя проекта, порты и тома:
+
+```bash
+docker compose down
+docker compose -f docker-compose.demo.yml up -d
+docker compose -f docker-compose.demo.yml ps
+```
+
+Генерация моделью в этом режиме недоступна; просмотр чатов, профилей, Workshop, Internals, Logs и Users работает как обычно. Чтобы вернуться к модели:
+
+```bash
+docker compose -f docker-compose.demo.yml down
+docker compose up -d
+```
 
 ### Применение изменений
 
@@ -331,7 +349,8 @@ cat workspace/report.md
 - `data/harness.sqlite3` содержит профили, диалоги, сообщения, задания и события;
 - `models/` содержит GGUF-модель;
 - `runs/` содержит трассировки CLI и результаты браузерных проверок;
-- `mcp-logs/` содержит логи запросов трёх встроенных MCP-серверов.
+- `mcp-logs/` содержит логи запросов трёх встроенных MCP-серверов;
+- `database/` содержит внутреннюю базу лабораторий (`labs-ru.json`, `labs-en.json`, их workspaces и tools); каталог игнорируется Git и импортируется через веб-интерфейс.
 
 Не удаляйте `data/`, если нужно сохранить профили и историю. Удаление диалога стирает его историю из базы, но не удаляет созданные файлы из `workspace/`.
 
@@ -360,7 +379,7 @@ docker compose start model model-api
 
 ## Развёртывание на этом сервере
 
-Этот хост одновременно сборочная машина и площадка развёртывания: рабочее дерево `/home/ai/harness` — и источник, и работающая установка, а `data/`, `workspace/`, `models/` и `mcp-logs/` смонтированы из него. Отдельного рабочего checkout, который нужно синхронизировать, нет.
+Этот хост одновременно сборочная машина и площадка развёртывания: рабочее дерево `/home/ai/services/harness` — и источник, и работающая установка, а `data/`, `workspace/`, `models/` и `mcp-logs/` смонтированы из него. Отдельного рабочего checkout, который нужно синхронизировать, нет.
 
 После изменений в приложении или контейнерных файлах пересоберите и пересоздайте контейнер web:
 
