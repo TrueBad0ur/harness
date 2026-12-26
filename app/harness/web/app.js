@@ -1,4 +1,6 @@
 'use strict';
+const ssoLoginLink = document.getElementById('sso-login');
+if (ssoLoginLink) ssoLoginLink.href = '/outpost.goauthentik.io/start?rd=' + encodeURIComponent(location.origin + '/');
 const storedTheme = localStorage.getItem('harness-theme');
 let theme = storedTheme === 'dark' ? 'dark' : 'light';
 let language = localStorage.getItem('harness-language') === 'ru' ? 'ru' : 'en';
@@ -23,6 +25,7 @@ Object.assign(translations.ru, {
 });
 Object.assign(translations.en, {
   loginTitle:'Sign in', loginHint:'Use the account created by the administrator.',
+  continueGoogle:'Continue with Google', orDivider:'or',
   username:'Username', password:'Password', signIn:'Sign in', logout:'Log out',
   importDatabase:'Import database', databaseAdded:'Database imported',
   databaseInvalid:'The selected file is not a valid database bundle',
@@ -38,6 +41,7 @@ Object.assign(translations.en, {
 });
 Object.assign(translations.ru, {
   loginTitle:'Вход', loginHint:'Используйте аккаунт, созданный администратором.',
+  continueGoogle:'Войти через Google', orDivider:'или',
   username:'Логин', password:'Пароль', signIn:'Войти', logout:'Выйти',
   importDatabase:'Импортировать базу', databaseAdded:'База импортирована',
   databaseInvalid:'Выбранный файл не является базой данных',
@@ -1437,7 +1441,10 @@ $('#login-form').onsubmit = async event => {
   } catch (error) { errorBox.textContent = error.message; }
 };
 $('#logout').onclick = async () => {
-  try { await api('auth/logout', {}); } catch {}
+  try {
+    const result = await api('auth/logout', {});
+    if (result.logout_url) { location.href = result.logout_url; return; }
+  } catch {}
   location.reload();
 };
 $('#import-database').onclick = () => $('#database-file').click();

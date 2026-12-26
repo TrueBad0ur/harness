@@ -13,7 +13,7 @@
 
 A self-hosted agent interface for running local Qwen3.5 GGUF models through llama.cpp. It adds persistent chats, configurable profiles, tool calls, workspace restrictions and a web UI.
 
-The model handles one generation at a time. Accounts are isolated: every user has their own profiles, chats, tools, model connection and workspace. The first administrator is created from `ADMIN_USERNAME`/`ADMIN_PASSWORD`; admins create, edit and delete accounts in the Users tab. The public repository does not ship the lab database. The **Import database** button in the sidebar imports a self-contained JSON database file into the current account.
+The model handles one generation at a time. Accounts are isolated: every user has their own profiles, chats, tools, model connection and workspace. The login page supports Authentik SSO (**Continue with Google**) when the reverse proxy is configured, while local username/password accounts remain available as a break-glass path. The first local administrator is created from `ADMIN_USERNAME`/`ADMIN_PASSWORD`; admins create, edit and delete accounts in the Users tab. The public repository does not ship the lab database. The **Import database** button in the sidebar imports a self-contained JSON database file into the current account.
 
 ## Screenshots
 
@@ -71,7 +71,7 @@ Ready-made lab chats and product views in the English interface.
 - enough VRAM/RAM for the selected model
 - Python 3 for model download and maintenance scripts
 
-By default the web UI binds `0.0.0.0:18109` (put an authenticated reverse proxy in front for public domains); the direct model API stays on `127.0.0.1:18080`, and llama.cpp uses `Vulkan0`. The model container itself has only an internal Docker network; a fixed-upstream `model-api` proxy preserves loopback access without giving the model outbound Internet access. Copy `.env.example` to `.env` to change these values without editing Compose.
+By default the web UI binds `0.0.0.0:18109` (for public domains put an authenticated reverse proxy such as NPM with Authentik in front); the direct model API stays on `127.0.0.1:18080`, and llama.cpp uses `Vulkan0`. The model container itself has only an internal Docker network; a fixed-upstream `model-api` proxy preserves loopback access without giving the model outbound Internet access. Copy `.env.example` to `.env` to change these values without editing Compose. When `HARNESS_PROXY_AUTH_SECRET` is set, the harness accepts the identity headers forwarded by that proxy; leaving it empty uses local sessions only.
 
 `ALLOWED_HOSTS=*` accepts dynamic SSH forwards and arbitrary infrastructure hostnames. A public reverse-proxy deployment should replace it with an explicit comma-separated list such as `ALLOWED_HOSTS=192.0.2.10,harness.example.com,localhost,127.0.0.1`; strict mode rejects DNS-rebinding Host headers.
 
@@ -101,7 +101,9 @@ Edit `.env` (every variable is optional; the defaults match the GPU quick start)
 | `WEB_BIND_ADDRESS`, `WEB_PORT` | web UI address and port | `0.0.0.0`, `18109` |
 | `MODEL_BIND_ADDRESS`, `MODEL_PORT` | direct model API address and port | `127.0.0.1`, `18080` |
 | `ALLOWED_HOSTS` | accepted `Host` headers (`*` or a comma-separated list) | `*` |
-| `ADMIN_USERNAME`, `ADMIN_PASSWORD` | initial administrator, created only when the database has no users | `admin`, `admin` |
+| `ADMIN_USERNAME`, `ADMIN_PASSWORD` | initial local administrator (break-glass), created only when the database has no users | `admin`, `admin` |
+| `HARNESS_PROXY_AUTH_SECRET` | shared secret from NPM in `X-HARNESS-Proxy-Secret`; enables Authentik header auth; empty means local sessions only | unset |
+| `HARNESS_ADMIN_GROUP` | Authentik group mapped to the `admin` role (`X-Authentik-Groups` is `|`-separated) | `harness-admins` |
 | `TZ`, `TIMEZONE` | container and UI timezone | `Europe/Moscow` |
 | `MODEL_ALLOWED_HOSTS` | model endpoint host allowlist; list hosts explicitly (`*` is rejected) | `model,localhost,127.0.0.1` |
 | `MCP_API_KEY` | API key of the bundled lab MCP servers (internal network only) | `lab-demo-key` |
@@ -212,6 +214,15 @@ docker compose up -d --force-recreate model web
 ```
 
 Use `9b` for the best agent behavior, `2b` for a much smaller and faster model, or `0.8b` for minimal resource use. Small models are more likely to produce invalid or repeated tool calls.
+
+## Authentication
+
+The login page has two paths:
+
+- **Authentik SSO** — the **Continue with Google** button starts the Authentik outpost flow (`/outpost.goauthentik.io/start`). On this host Authentik lives in `~/services/authentik`; the NPM reverse-proxy host for the harness uses optional-auth and forwards `X-Authentik-UID`, `X-Authentik-Email`, `X-Authentik-Groups` and `X-HARNESS-Proxy-Secret` after a valid session. Access is granted by the Authentik policy binding for `harness-users`; membership in `harness-admins` (`HARNESS_ADMIN_GROUP`) maps to the harness `admin` role.
+- **Local account** — username and password. The initial administrator is created from `ADMIN_USERNAME`/`ADMIN_PASSWORD` only when the database has no users. Local login stays available as a break-glass path if Authentik is unavailable.
+
+Header authentication is enabled only when `HARNESS_PROXY_AUTH_SECRET` is non-empty and the request's `X-HARNESS-Proxy-Secret` matches it (constant-time comparison). A trusted request must also carry `X-Authentik-Email`; the harness links the account by `X-Authentik-UID` or email, updates the role from the pipe-separated `X-Authentik-Groups`, and rejects an email already linked to another UID. NPM must strip client-supplied copies and set these headers itself; do not expose the web port directly. When SSO is active, logout redirects to `/outpost.goauthentik.io/sign_out`; configure the Authentik invalidation flow to return to the app.
 
 ## Using the web interface
 
@@ -381,6 +392,8 @@ Other processes using the same GPU will compete with model generation for VRAM a
 
 This host is both the development machine and the deployment target: the working tree in `/home/ai/services/harness` is the source of truth and the running installation, and `data/`, `workspace/`, `models/` and `mcp-logs/` are bind-mounted from it. There is no separate workstation checkout to keep in sync.
 
+Authentik SSO is configured in `~/services/authentik`; the NPM proxy host for the harness uses optional-auth, forwards `X-Authentik-*` headers plus `X-HARNESS-Proxy-Secret`, and routes `/outpost.goauthentik.io` to Authentik. Keep that secret equal to `HARNESS_PROXY_AUTH_SECRET` in `.env`; without it only local login is accepted.
+
 Rebuild and recreate the web container after application or container changes:
 
 ```bash
@@ -439,7 +452,7 @@ It exercises localization, themes, stable routes, real tool calls, approvals, Lo
 
 ## Security notes
 
-- The web interface has accounts and session cookies, with SameSite=Strict cookies and an Origin check, but no separate CSRF token; keep it behind HTTPS and an authenticating reverse proxy when exposed. Demo accounts and the default admin password must be changed.
+- The web interface supports local accounts with HttpOnly SameSite=Strict session cookies and an Origin check, or Authentik SSO through proxy headers protected by `HARNESS_PROXY_AUTH_SECRET`. There is no separate CSRF token; keep the UI behind HTTPS and a trusted reverse proxy that overwrites the `X-Authentik-*` and `X-HARNESS-Proxy-Secret` headers. Local accounts remain available as break-glass; change the default admin password.
 - HTTP tools can reach addresses allowed by the firewall; scripts run in the runner service with only the workspace mounted.
 - Tool scopes reduce accidental file access but do not isolate executable code.
 - The model can make incorrect decisions. Validate important results independently.

@@ -2420,6 +2420,23 @@ code{
 .login-card p { margin: 0 0 4px; color: var(--muted); font-size: 13px; }
 .login-mark { font: 700 28px/1 ui-monospace, monospace; }
 .login-card label { display: grid; gap: 5px; margin: 0; font-size: 13px; }
+.sso-login {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 40px;
+  padding: 0 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: none;
+}
+.sso-login:hover { border-color: var(--accent); color: var(--accent); }
+.login-divider { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 12px; }
+.login-divider::before, .login-divider::after { content: ''; flex: 1; height: 1px; background: var(--line); }
 .login-card input { min-height: 40px; }
 .login-error { min-height: 18px; color: var(--red); font-size: 13px; }
 .user-badge { color: var(--muted); font-size: 12px; white-space: nowrap; }

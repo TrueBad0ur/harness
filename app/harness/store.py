@@ -9,7 +9,7 @@ import time
 import uuid
 from pathlib import Path
 
-from .auth import USERNAME, hash_password
+from .auth import USERNAME, hash_password, new_token
 from .engine import default_config, migrate_config, validate_config
 from .modules.approvals import http_domain
 
@@ -107,10 +107,16 @@ class Store:
         ''')
         for table in ['profiles', 'sessions', 'jobs', 'model_credentials']:
             self._ensure_column(table, 'user_id', "TEXT NOT NULL DEFAULT ''")
+        self._ensure_column('users', 'email', "TEXT")
+        self._ensure_column('users', 'authentik_uid', "TEXT")
         self.db.executescript('''
             CREATE INDEX IF NOT EXISTS profiles_user ON profiles(user_id);
             CREATE INDEX IF NOT EXISTS sessions_user ON sessions(user_id, updated);
             CREATE INDEX IF NOT EXISTS jobs_user ON jobs(user_id, id);
+            CREATE UNIQUE INDEX IF NOT EXISTS users_email_unique
+                ON users(lower(email)) WHERE email IS NOT NULL;
+            CREATE UNIQUE INDEX IF NOT EXISTS users_authentik_uid_unique
+                ON users(authentik_uid) WHERE authentik_uid IS NOT NULL;
         ''')
         with self.lock, self.db:
             self.default_user_id = self._ensure_default_admin()
@@ -188,6 +194,47 @@ class Store:
     def admin_count(self):
         with self.lock:
             return self.db.execute("SELECT count(*) FROM users WHERE role='admin'").fetchone()[0]
+
+    def _proxy_username(self, email):
+        base = re.sub(r'[^A-Za-z0-9_.-]+', '.', email.split('@', 1)[0]).strip('.-_') or 'sso-user'
+        base = base[:32]
+        candidate = base
+        suffix = 2
+        while self.db.execute('SELECT 1 FROM users WHERE username=? COLLATE NOCASE', (candidate,)).fetchone():
+            tail = f'-{suffix}'
+            candidate = base[:32 - len(tail)] + tail
+            suffix += 1
+        return candidate
+
+    def upsert_proxy_user(self, uid, email, role):
+        """Resolve an Authentik proxy identity to a local user, linking by UID/email."""
+        email = (email or '').strip().lower()
+        uid = (uid or '').strip()
+        if not email:
+            raise ValueError('Proxy email is required')
+        role = 'admin' if role == 'admin' else 'user'
+        with self.lock, self.db:
+            row = None
+            if uid:
+                row = self.db.execute('SELECT * FROM users WHERE authentik_uid=?', (uid,)).fetchone()
+            if row is None:
+                row = self.db.execute('SELECT * FROM users WHERE lower(email)=?', (email,)).fetchone()
+            if row is not None:
+                existing_uid = row['authentik_uid']
+                if existing_uid and uid and existing_uid != uid:
+                    raise ValueError('Email is already linked to another Authentik identity')
+                linked_uid = existing_uid or uid or None
+                self.db.execute('UPDATE users SET authentik_uid=?, email=?, role=? WHERE id=?',
+                                (linked_uid, email, role, row['id']))
+                return self.user(row['id'])
+            user_id = uuid.uuid4().hex[:12]
+            username = self._proxy_username(email)
+            self.db.execute(
+                'INSERT INTO users(id,username,password_hash,email,authentik_uid,role,created) VALUES (?,?,?,?,?,?,?)',
+                (user_id, username, hash_password(new_token()), email, uid or None, role, time.time()))
+            self.db.execute('INSERT INTO profiles(id,config,user_id) VALUES (?,?,?)',
+                            (uuid.uuid4().hex[:12], json.dumps(default_config()), user_id))
+            return self.user(user_id)
 
     def create_user(self, username, password, role='user'):
         if not isinstance(username, str) or not USERNAME_RE.fullmatch(username):

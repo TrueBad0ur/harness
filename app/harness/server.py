@@ -1,5 +1,6 @@
 """Multi-user LAN UI for the harness. No third-party Python packages."""
 import gzip
+import hmac
 import json
 import os
 import re
@@ -31,6 +32,8 @@ TIMEZONE = os.environ.get('TIMEZONE') or os.environ.get('TZ') or 'Europe/Moscow'
 MODEL_HOSTS = allowed_model_hosts()
 SESSION_COOKIE = 'harness_session'
 SESSION_TTL = int(os.environ.get('SESSION_TTL_SECONDS', '604800'))
+PROXY_AUTH_SECRET = os.environ.get('HARNESS_PROXY_AUTH_SECRET', '')
+PROXY_ADMIN_GROUP = os.environ.get('HARNESS_ADMIN_GROUP', 'harness-admins')
 LOGIN_THROTTLE = LoginThrottle()
 
 
@@ -141,9 +144,30 @@ class Handler(BaseHTTPRequestHandler):
                 return value
         return None
 
+    def proxy_identity(self):
+        provided = self.headers.get('X-HARNESS-Proxy-Secret', '')
+        if not PROXY_AUTH_SECRET or not provided or not hmac.compare_digest(provided, PROXY_AUTH_SECRET):
+            return None
+        email = self.headers.get('X-Authentik-Email', '').strip().lower()
+        if not email:
+            return None
+        groups = [group.strip() for group in self.headers.get('X-Authentik-Groups', '').split('|')]
+        return {
+            'uid': self.headers.get('X-Authentik-UID', '').strip(),
+            'email': email,
+            'role': 'admin' if PROXY_ADMIN_GROUP in groups else 'user',
+        }
+
     def current_user(self):
         if not getattr(self.server, 'auth_required', False):
             return self.store.user(self.store.default_user_id)
+        identity = self.proxy_identity()
+        if identity:
+            try:
+                return self.store.upsert_proxy_user(identity['uid'], identity['email'], identity['role'])
+            except Exception as exc:
+                self.log_error('proxy identity rejected: %r', exc)
+                return None
         token = self.cookie_token()
         return self.store.auth_user(token_hash(token)) if token else None
 
@@ -368,7 +392,10 @@ class Handler(BaseHTTPRequestHandler):
                 token = self.cookie_token()
                 if token:
                     self.store.delete_auth_session(token_hash(token))
-                return self.send_json({'ok': True}, extra={'Set-Cookie': self.session_cookie()})
+                payload = {'ok': True}
+                if self.proxy_identity():
+                    payload['logout_url'] = '/outpost.goauthentik.io/sign_out'
+                return self.send_json(payload, extra={'Set-Cookie': self.session_cookie()})
             if parts == ['api', 'users']:
                 user = self.require_admin()
                 if user is None:
